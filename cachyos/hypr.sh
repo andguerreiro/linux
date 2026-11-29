@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -79,12 +80,22 @@ echo "==> Configuring Hyprland"
 INPUT="$HYPR/config/inputs.lua"
 BINDS="$HYPR/config/binds.lua"
 
-# Right Alt = Compose Key
-if [[ -f "$INPUT" ]]; then
-    if ! grep -q 'kb_options.*compose:ralt' "$INPUT"; then
-        backup "$INPUT"
+if [[ ! -f "$INPUT" ]]; then
+    echo "ERRO: inputs.lua não encontrado: $INPUT"
+    exit 1
+fi
 
-        python - "$INPUT" <<'PY'
+if [[ ! -f "$BINDS" ]]; then
+    echo "ERRO: binds.lua não encontrado: $BINDS"
+    exit 1
+fi
+
+# Backup dos arquivos originais
+backup "$INPUT"
+backup "$BINDS"
+
+# Right Alt = Compose Key
+python - "$INPUT" <<'PY'
 import re
 import sys
 
@@ -100,42 +111,32 @@ if re.search(r'\bkb_options\s*=', content):
         content,
         count=1
     )
-
-    if count == 0:
-        raise SystemExit(
-            "ERRO: kb_options existe em formato não reconhecido."
-        )
+    if count != 1:
+        raise SystemExit("ERRO: não consegui atualizar kb_options.")
 else:
-    match = re.search(r'\binput\s*=\s*\{', content)
+    pattern = r'(^[ \t]*accel_profile[ \t]*=[ \t]*"flat",?[ \t]*$)'
 
-    if not match:
-        raise SystemExit("ERRO: bloco input não encontrado.")
-
-    pos = match.end()
-
-    content = (
-        content[:pos]
-        + '\n        kb_options = "compose:ralt",'
-        + content[pos:]
+    content, count = re.subn(
+        pattern,
+        r'\1\n        kb_options = "compose:ralt",',
+        content,
+        count=1,
+        flags=re.MULTILINE
     )
+
+    if count != 1:
+        raise SystemExit(
+            "ERRO: não encontrei accel_profile para inserir kb_options."
+        )
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(content)
+
+print("Right Alt configurado como Compose Key.")
 PY
-    fi
-else
-    echo "AVISO: $INPUT não encontrado."
-fi
 
 # Volume em passos de 1%
-if [[ -f "$BINDS" ]]; then
-    if ! grep -q 'volume-up 1' "$BINDS" ||
-       ! grep -q 'volume-down 1' "$BINDS"; then
-
-        backup "$BINDS"
-
-        python - "$BINDS" <<'PY'
-import re
+python - "$BINDS" <<'PY'
 import sys
 
 path = sys.argv[1]
@@ -144,32 +145,39 @@ with open(path, encoding="utf-8") as f:
     content = f.read()
 
 for direction in ("up", "down"):
-    pattern = rf'("volume-{direction})(?=")'
+    old = f'"volume-{direction}"'
+    new = f'"volume-{direction} 1"'
 
-    content, count = re.subn(
-        pattern,
-        rf'\1 1',
-        content
-    )
+    if new not in content:
+        if old not in content:
+            raise SystemExit(
+                f"ERRO: não encontrei o comando {old}."
+            )
 
-    if count == 0 and f'"volume-{direction} 1"' not in content:
-        raise SystemExit(
-            f"ERRO: comando volume-{direction} não encontrado."
-        )
+        content = content.replace(old, new)
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(content)
+
+print("Volume configurado em passos de 1%.")
 PY
-    fi
-else
-    echo "AVISO: $BINDS não encontrado."
-fi
 
 echo "==> Reloading Hyprland"
 
 if command -v hyprctl >/dev/null &&
    pgrep -u "$USER" -x Hyprland >/dev/null; then
+
     hyprctl reload
+
+    echo
+    echo "==> XKB configuration:"
+    hyprctl getoption input:kb_options
+
+    echo
+    echo "==> Volume bindings:"
+    grep -n -E 'volume-up|volume-down' "$BINDS"
+else
+    echo "AVISO: Hyprland não está em execução."
 fi
 
 echo
