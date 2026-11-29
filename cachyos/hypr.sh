@@ -2,50 +2,22 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# ============================================================
-# CachyOS + Hyprland + Noctalia Setup
-# Adapted from Niri setup script
-# ============================================================
-
 GIT_USER="andguerreiro"
 GIT_EMAIL="andguerreiro@yahoo.com"
-KEY_PATH="$HOME/.ssh/id_ed25519"
+KEY="$HOME/.ssh/id_ed25519"
+HYPR="$HOME/.config/hypr"
+BACKUP="$HYPR/backups/$(date +%Y%m%d-%H%M%S)"
 
-HYPR_CONFIG="$HOME/.config/hypr"
-INPUT_CONFIG="$HYPR_CONFIG/config/inputs.lua"
-KEYBINDS_CONFIG="$HYPR_CONFIG/config/binds.lua"
-
-BACKUP_DIR="$HOME/.config/hypr/backups/$(date +%Y%m%d-%H%M%S)"
-
-echo "============================================================"
-echo " CachyOS Hyprland Setup"
-echo "============================================================"
-
-backup_file() {
-    local file="$1"
-
-    if [[ -f "$file" ]]; then
-        mkdir -p "$BACKUP_DIR"
-        cp -a "$file" "$BACKUP_DIR/"
-        echo ">>> Backup: $file"
-    fi
+backup() {
+    [[ -f "$1" ]] || return 0
+    mkdir -p "$BACKUP"
+    cp -a "$1" "$BACKUP/"
 }
 
-# ------------------------------------------------------------
-# 1. Install packages
-# ------------------------------------------------------------
+echo "==> Installing packages"
+sudo pacman -S --needed --noconfirm git openssh python
 
-echo -e "\n=== 1. Installing Packages ==="
-
-sudo pacman -S --needed --noconfirm \
-    git openssh python
-
-# ------------------------------------------------------------
-# 2. Git and SSH
-# ------------------------------------------------------------
-
-echo -e "\n=== 2. Configuring Git & SSH ==="
-
+echo "==> Configuring Git and SSH"
 git config --global user.name "$GIT_USER"
 git config --global user.email "$GIT_EMAIL"
 git config --global init.defaultBranch main
@@ -53,40 +25,28 @@ git config --global init.defaultBranch main
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 
-if [[ ! -f "$KEY_PATH" ]]; then
-    echo ">>> Generating SSH key..."
-    ssh-keygen -t ed25519 \
-        -C "$GIT_EMAIL" \
-        -f "$KEY_PATH" \
-        -N ""
-else
-    echo ">>> Existing SSH key preserved."
+if [[ ! -f "$KEY" ]]; then
+    ssh-keygen -t ed25519 -C "$GIT_EMAIL" -f "$KEY" -N ""
 fi
 
 eval "$(ssh-agent -s)" >/dev/null
-ssh-add "$KEY_PATH"
+ssh-add "$KEY"
 
-SSH_CONFIG="$HOME/.ssh/config"
-touch "$SSH_CONFIG"
-chmod 600 "$SSH_CONFIG"
+touch "$HOME/.ssh/config"
+chmod 600 "$HOME/.ssh/config"
 
-if ! grep -qE '^[[:space:]]*Host[[:space:]]+github\.com([[:space:]]|$)' "$SSH_CONFIG"; then
-    cat >> "$SSH_CONFIG" <<EOF
+if ! grep -qE '^[[:space:]]*Host[[:space:]]+github\.com([[:space:]]|$)' "$HOME/.ssh/config"; then
+    cat >> "$HOME/.ssh/config" <<EOF
 
 Host github.com
     HostName github.com
     User git
-    IdentityFile $KEY_PATH
+    IdentityFile $KEY
     IdentitiesOnly yes
 EOF
 fi
 
-# ------------------------------------------------------------
-# 3. Keychron UDEV rules
-# ------------------------------------------------------------
-
-echo -e "\n=== 3. Configuring Keychron UDEV Rules ==="
-
+echo "==> Configuring Keychron"
 sudo tee /etc/udev/rules.d/99-keychron.rules >/dev/null <<'EOF'
 ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
@@ -99,17 +59,10 @@ EOF
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 
-# ------------------------------------------------------------
-# 4. PipeWire sample rates
-# ------------------------------------------------------------
+echo "==> Configuring PipeWire"
+mkdir -p "$HOME/.config/pipewire/pipewire.conf.d"
 
-echo -e "\n=== 4. Configuring PipeWire Sample Rates ==="
-
-PIPEWIRE_DIR="$HOME/.config/pipewire/pipewire.conf.d"
-
-mkdir -p "$PIPEWIRE_DIR"
-
-cat > "$PIPEWIRE_DIR/custom-rates.conf" <<'EOF'
+cat > "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
 context.properties = {
     default.clock.allowed-rates = [ 44100 48000 96000 192000 ]
 }
@@ -117,98 +70,36 @@ EOF
 
 systemctl --user restart pipewire pipewire-pulse wireplumber || true
 
-# ------------------------------------------------------------
-# 5. Hyprland input configuration
-# ------------------------------------------------------------
+echo "==> Configuring Hyprland"
 
-echo -e "\n=== 5. Configuring Hyprland Inputs ==="
+INPUT="$HYPR/config/inputs.lua"
+BINDS="$HYPR/config/binds.lua"
 
-if [[ -f "$INPUT_CONFIG" ]]; then
-
-    if grep -q 'options "compose:ralt"' "$INPUT_CONFIG"; then
-        echo ">>> Compose Key already configured."
-    elif grep -q 'xkb {' "$INPUT_CONFIG"; then
-        backup_file "$INPUT_CONFIG"
-
-        sed -i '/xkb {/a\            options = "compose:ralt"' "$INPUT_CONFIG"
-
-        echo ">>> Compose Key configured."
-    else
-        echo ">>> No xkb block found; input file left unchanged."
+if [[ -f "$INPUT" ]] && grep -q 'xkb {' "$INPUT"; then
+    if ! grep -q 'compose:ralt' "$INPUT"; then
+        backup "$INPUT"
+        sed -i '/xkb {/a\            options = "compose:ralt"' "$INPUT"
     fi
-
-else
-    echo ">>> Input configuration not found; skipped."
 fi
 
-# ------------------------------------------------------------
-# 6. Noctalia volume increments
-# ------------------------------------------------------------
-
-echo -e "\n=== 6. Configuring Noctalia Volume Steps ==="
-
-if [[ -f "$KEYBINDS_CONFIG" ]]; then
-
-    if grep -q 'noctalia msg volume-up' "$KEYBINDS_CONFIG"; then
-        backup_file "$KEYBINDS_CONFIG"
-
+if [[ -f "$BINDS" ]] && grep -q 'noctalia msg volume-' "$BINDS"; then
+    if ! grep -q 'noctalia msg volume-up 1' "$BINDS"; then
+        backup "$BINDS"
         sed -i \
-            -e 's/noctalia msg volume-up\([[:space:]]*")/noctalia msg volume-up 1\1/g' \
-            -e 's/noctalia msg volume-down\([[:space:]]*")/noctalia msg volume-down 1\1/g' \
-            "$KEYBINDS_CONFIG"
-
-        echo ">>> Noctalia volume commands checked."
+            -e 's/noctalia msg volume-up/noctalia msg volume-up 1/g' \
+            -e 's/noctalia msg volume-down/noctalia msg volume-down 1/g' \
+            "$BINDS"
     fi
-
-else
-    echo ">>> Keybinds file not found; skipped."
 fi
 
-# ------------------------------------------------------------
-# 7. Reload Hyprland
-# ------------------------------------------------------------
-
-echo -e "\n=== 7. Reloading Hyprland ==="
-
-if command -v hyprctl >/dev/null 2>&1 &&
-   pgrep -u "$USER" -x Hyprland >/dev/null 2>&1; then
-
-    if hyprctl reload; then
-        echo ">>> Hyprland reloaded."
-    else
-        echo ">>> Reload failed. Check your configuration."
-    fi
-else
-    echo ">>> Hyprland not running; reload skipped."
-fi
-
-# ------------------------------------------------------------
-# 8. Completion
-# ------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo " SETUP COMPLETE!"
-echo "============================================================"
-
-echo
-echo "Your public SSH key:"
-echo "------------------------------------------------------------"
-
-if [[ -f "$KEY_PATH.pub" ]]; then
-    cat "$KEY_PATH.pub"
+if command -v hyprctl >/dev/null && pgrep -u "$USER" -x Hyprland >/dev/null; then
+    hyprctl reload
 fi
 
 echo
-echo "============================================================"
-echo " Add this public key to GitHub:"
-echo " https://github.com/settings/keys"
-echo "============================================================"
-
+echo "==> SETUP COMPLETE"
+echo "==> GitHub SSH public key:"
+cat "$KEY.pub"
 echo
-echo "Backup directory:"
-echo "$BACKUP_DIR"
-
-echo
-echo "Some changes may require logging out or rebooting."
-
+echo "==> Add key: https://github.com/settings/keys"
+echo "==> Backups: $BACKUP"
