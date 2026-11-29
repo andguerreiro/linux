@@ -10,8 +10,8 @@ KEY_PATH="$HOME/.ssh/id_ed25519"
 echo "=== 1. Installing Packages via Pacman ==="
 
 sudo pacman -S --needed --noconfirm \
-    git openssh localsend loupe \
-    python-matplotlib python-numpy python python-pip glow
+    git openssh \
+    python
 
 echo -e "\n=== 2. Configuring Git & SSH ==="
 
@@ -61,14 +61,7 @@ EOF
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 
-echo -e "\n=== 4. Configuring Firewall for LocalSend ==="
-
-if systemctl is-active --quiet ufw; then
-    sudo ufw allow from 192.168.15.0/24 to any port 53317 proto tcp
-    sudo ufw allow from 192.168.15.0/24 to any port 53317 proto udp
-fi
-
-echo -e "\n=== 5. Configuring PipeWire Sample Rates ==="
+echo -e "\n=== 4. Configuring PipeWire Sample Rates ==="
 
 mkdir -p ~/.config/pipewire/pipewire.conf.d/
 
@@ -77,7 +70,7 @@ echo 'context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 1
 
 systemctl --user restart pipewire pipewire-pulse wireplumber || true
 
-echo -e "\n=== 6. Applying Niri Desktop Tweaks ==="
+echo -e "\n=== 5. Applying Niri Desktop Tweaks ==="
 
 # Compose key in input.kdl
 INPUT_CONFIG="$HOME/.config/niri/cfg/input.kdl"
