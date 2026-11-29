@@ -1,15 +1,16 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
 GIT_USER="andguerreiro"
 GIT_EMAIL="andguerreiro@yahoo.com"
 KEY="$HOME/.ssh/id_ed25519"
+
 HYPR="$HOME/.config/hypr"
 BACKUP="$HYPR/backups/$(date +%Y%m%d-%H%M%S)"
 
 backup() {
     [[ -f "$1" ]] || return 0
+
     mkdir -p "$BACKUP"
     cp -a "$1" "$BACKUP/"
 }
@@ -18,6 +19,7 @@ echo "==> Installing packages"
 sudo pacman -S --needed --noconfirm git openssh python
 
 echo "==> Configuring Git and SSH"
+
 git config --global user.name "$GIT_USER"
 git config --global user.email "$GIT_EMAIL"
 git config --global init.defaultBranch main
@@ -47,6 +49,7 @@ EOF
 fi
 
 echo "==> Configuring Keychron"
+
 sudo tee /etc/udev/rules.d/99-keychron.rules >/dev/null <<'EOF'
 ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
@@ -60,6 +63,7 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger
 
 echo "==> Configuring PipeWire"
+
 mkdir -p "$HOME/.config/pipewire/pipewire.conf.d"
 
 cat > "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
@@ -75,31 +79,105 @@ echo "==> Configuring Hyprland"
 INPUT="$HYPR/config/inputs.lua"
 BINDS="$HYPR/config/binds.lua"
 
-if [[ -f "$INPUT" ]] && grep -q 'xkb {' "$INPUT"; then
-    if ! grep -q 'compose:ralt' "$INPUT"; then
+# Right Alt = Compose Key
+if [[ -f "$INPUT" ]]; then
+    if ! grep -q 'kb_options.*compose:ralt' "$INPUT"; then
         backup "$INPUT"
-        sed -i '/xkb {/a\            options = "compose:ralt"' "$INPUT"
+
+        python - "$INPUT" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+
+with open(path, encoding="utf-8") as f:
+    content = f.read()
+
+if re.search(r'\bkb_options\s*=', content):
+    content, count = re.subn(
+        r'(\bkb_options\s*=\s*)("[^"]*"|\'[^\']*\')',
+        r'\1"compose:ralt"',
+        content,
+        count=1
+    )
+
+    if count == 0:
+        raise SystemExit(
+            "ERRO: kb_options existe em formato não reconhecido."
+        )
+else:
+    match = re.search(r'\binput\s*=\s*\{', content)
+
+    if not match:
+        raise SystemExit("ERRO: bloco input não encontrado.")
+
+    pos = match.end()
+
+    content = (
+        content[:pos]
+        + '\n        kb_options = "compose:ralt",'
+        + content[pos:]
+    )
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(content)
+PY
     fi
+else
+    echo "AVISO: $INPUT não encontrado."
 fi
 
-if [[ -f "$BINDS" ]] && grep -q 'noctalia msg volume-' "$BINDS"; then
-    if ! grep -q 'noctalia msg volume-up 1' "$BINDS"; then
+# Volume em passos de 1%
+if [[ -f "$BINDS" ]]; then
+    if ! grep -q 'volume-up 1' "$BINDS" ||
+       ! grep -q 'volume-down 1' "$BINDS"; then
+
         backup "$BINDS"
-        sed -i \
-            -e 's/noctalia msg volume-up/noctalia msg volume-up 1/g' \
-            -e 's/noctalia msg volume-down/noctalia msg volume-down 1/g' \
-            "$BINDS"
+
+        python - "$BINDS" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+
+with open(path, encoding="utf-8") as f:
+    content = f.read()
+
+for direction in ("up", "down"):
+    pattern = rf'("volume-{direction})(?=")'
+
+    content, count = re.subn(
+        pattern,
+        rf'\1 1',
+        content
+    )
+
+    if count == 0 and f'"volume-{direction} 1"' not in content:
+        raise SystemExit(
+            f"ERRO: comando volume-{direction} não encontrado."
+        )
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(content)
+PY
     fi
+else
+    echo "AVISO: $BINDS não encontrado."
 fi
 
-if command -v hyprctl >/dev/null && pgrep -u "$USER" -x Hyprland >/dev/null; then
+echo "==> Reloading Hyprland"
+
+if command -v hyprctl >/dev/null &&
+   pgrep -u "$USER" -x Hyprland >/dev/null; then
     hyprctl reload
 fi
 
 echo
 echo "==> SETUP COMPLETE"
+echo
 echo "==> GitHub SSH public key:"
 cat "$KEY.pub"
+
 echo
 echo "==> Add key: https://github.com/settings/keys"
 echo "==> Backups: $BACKUP"
