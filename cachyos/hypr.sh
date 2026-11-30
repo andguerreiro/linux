@@ -111,8 +111,10 @@ if re.search(r'\bkb_options\s*=', content):
         content,
         count=1
     )
+
     if count != 1:
         raise SystemExit("ERRO: não consegui atualizar kb_options.")
+
 else:
     pattern = r'(^[ \t]*accel_profile[ \t]*=[ \t]*"flat",?[ \t]*$)'
 
@@ -181,11 +183,25 @@ else
 fi
 
 echo
+echo "==> Copying SSH public key to clipboard"
+
+if command -v wl-copy >/dev/null 2>&1; then
+    wl-copy < "$KEY.pub"
+    echo "SSH public key copied to clipboard!"
+else
+    echo "AVISO: wl-copy não encontrado."
+fi
+
+echo
 echo "==> SETUP COMPLETE"
+
 echo
 echo "==> GitHub SSH public key:"
 cat "$KEY.pub"
 
 echo
-echo "==> Add key: https://github.com/settings/keys"
+echo "==> Paste your key at:"
+echo "https://github.com/settings/keys"
+
+echo
 echo "==> Backups: $BACKUP"
