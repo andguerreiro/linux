@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -79,20 +78,22 @@ echo "==> Configuring Hyprland"
 
 INPUT="$HYPR/config/inputs.lua"
 BINDS="$HYPR/config/binds.lua"
+RULES="$HYPR/config/windowrules.lua"
 
 if [[ ! -f "$INPUT" ]]; then
-    echo "ERRO: inputs.lua não encontrado: $INPUT"
+    echo "ERROR: inputs.lua not found: $INPUT"
     exit 1
 fi
 
 if [[ ! -f "$BINDS" ]]; then
-    echo "ERRO: binds.lua não encontrado: $BINDS"
+    echo "ERROR: binds.lua not found: $BINDS"
     exit 1
 fi
 
-# Backup dos arquivos originais
+# Back up the original files
 backup "$INPUT"
 backup "$BINDS"
+backup "$RULES"
 
 # Right Alt = Compose Key
 python - "$INPUT" <<'PY'
@@ -113,7 +114,7 @@ if re.search(r'\bkb_options\s*=', content):
     )
 
     if count != 1:
-        raise SystemExit("ERRO: não consegui atualizar kb_options.")
+        raise SystemExit("ERROR: could not update kb_options.")
 
 else:
     pattern = r'(^[ \t]*accel_profile[ \t]*=[ \t]*"flat",?[ \t]*$)'
@@ -128,16 +129,16 @@ else:
 
     if count != 1:
         raise SystemExit(
-            "ERRO: não encontrei accel_profile para inserir kb_options."
+            "ERROR: could not find accel_profile to insert kb_options."
         )
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(content)
 
-print("Right Alt configurado como Compose Key.")
+print("Right Alt configured as Compose Key.")
 PY
 
-# Volume em passos de 1%
+# Volume in 1% steps
 python - "$BINDS" <<'PY'
 import sys
 
@@ -153,7 +154,7 @@ for direction in ("up", "down"):
     if new not in content:
         if old not in content:
             raise SystemExit(
-                f"ERRO: não encontrei o comando {old}."
+                f"ERROR: could not find the command {old}."
             )
 
         content = content.replace(old, new)
@@ -161,8 +162,21 @@ for direction in ("up", "down"):
 with open(path, "w", encoding="utf-8") as f:
     f.write(content)
 
-print("Volume configurado em passos de 1%.")
+print("Volume configured in 1% steps.")
 PY
+
+# Dolphin: disable the rule that forces float at the mouse position (normal tiling)
+if [[ -f "$RULES" ]]; then
+    if sed -n '57p' "$RULES" | grep -q '^hl\.window_rule({' &&
+       sed -n '59p' "$RULES" | grep -qF 'org\\.kde\\.dolphin'; then
+        sed -i '57,68s/^/-- /' "$RULES"
+        echo "Dolphin float rule commented out."
+    else
+        echo "Dolphin rule already commented out or at a different position, nothing changed."
+    fi
+else
+    echo "WARNING: windowrules.lua not found: $RULES"
+fi
 
 echo "==> Reloading Hyprland"
 
@@ -179,7 +193,7 @@ if command -v hyprctl >/dev/null &&
     echo "==> Volume bindings:"
     grep -n -E 'volume-up|volume-down' "$BINDS"
 else
-    echo "AVISO: Hyprland não está em execução."
+    echo "WARNING: Hyprland is not running."
 fi
 
 echo
@@ -189,7 +203,7 @@ if command -v wl-copy >/dev/null 2>&1; then
     wl-copy < "$KEY.pub"
     echo "SSH public key copied to clipboard!"
 else
-    echo "AVISO: wl-copy não encontrado."
+    echo "WARNING: wl-copy not found."
 fi
 
 echo
