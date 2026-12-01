@@ -467,6 +467,13 @@ user_pref("browser.theme.toolbar-theme", 0);
 EOF_FF
 fi
 
+# ---------------------------------------------------------------- default terminal for Thunar (exo-open)
+log "Setting foot as the default terminal for Thunar (exo-open)"
+mkdir -p "$HOME/.config/xfce4"
+write_file "$HOME/.config/xfce4/helpers.rc" <<'EOF_HELPERS'
+TerminalEmulator=foot
+EOF_HELPERS
+
 # ---------------------------------------------------------------- xdg user dirs
 log "Creating user directories (Downloads, Documents, etc.)"
 xdg-user-dirs-update
@@ -543,4 +550,7 @@ Brightness keys (Fn + brightness up/down) use ddcutil (DDC/CI) and require
 the user to be in the i2c group (handled above). If they do not work after
 reboot, test manually with:
   ddcutil setvcp 10 55
+
+Thunar "Open Terminal Here" uses exo-open and reads ~/.config/xfce4/helpers.rc
+(set to `foot` above).
 EOF_END
