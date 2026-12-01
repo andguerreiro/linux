@@ -392,10 +392,13 @@ write_file "$HOME/.config/waybar/config.jsonc" <<'EOF_WAYBAR'
     },
 
     "pulseaudio": {
-        "format": "{volume}%",
+        "format": "{icon} {volume}%",
         "format-muted": "muted",
         "tooltip": false,
-        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "format-icons": {
+            "default": ["󰕿", "󰖀", "󰕾"]
+        }
     }
 }
 EOF_WAYBAR
@@ -553,4 +556,7 @@ reboot, test manually with:
 
 Thunar "Open Terminal Here" uses exo-open and reads ~/.config/xfce4/helpers.rc
 (set to `foot` above).
+
+Waybar volume module now shows an icon next to the percentage:
+  low (0-33%) / medium (34-66%) / high (67-100%), and "muted" when muted.
 EOF_END
