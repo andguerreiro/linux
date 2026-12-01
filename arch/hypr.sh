@@ -367,6 +367,15 @@ write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF_FUZZEL'
 [main]
 font=JetBrainsMono Nerd Font:size=12
 terminal=footclient -e
+
+[colors]
+background=111111ee
+text=d0d0d0
+match=7aa2f7
+selection=1f1f1f
+selection-text=ffffff
+selection-match=7aa2f7
+border=7aa2f7
 EOF_FUZZEL
 
 # waybar: workspaces on the left, date/time in the center, volume on the right
@@ -559,4 +568,7 @@ Thunar "Open Terminal Here" uses exo-open and reads ~/.config/xfce4/helpers.rc
 
 Waybar volume module now shows an icon next to the percentage:
   low (0-33%) / medium (34-66%) / high (67-100%), and "muted" when muted.
+
+Fuzzel dark theme applied via ~/.config/fuzzel/fuzzel.ini [colors] section
+(background=111111ee, text=d0d0d0, match=7aa2f7, etc.).
 EOF_END
