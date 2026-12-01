@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Arch Linux post-install: minimal Hyprland desktop
-# (foot, fuzzel, waybar, firefox, micro, imv, mpv, git, python).
+# (foot, fuzzel, waybar, firefox, micro, imv, mpv, git, python, openssh).
 #
 # Usage: run as a regular user (with sudo), after the first boot and with a working
 # internet connection:
@@ -90,7 +90,11 @@ PKGS=(
 
     # development
     git
+    openssh
     python
+
+    # dark mode / GTK settings
+    glib2
 
     # image viewer and video player
     imv
@@ -127,6 +131,63 @@ if [[ -n "${mpv_desktop:-}" ]]; then
         xdg-mime default "$(basename "$mpv_desktop")" "$mt" || true
     done
 fi
+
+# ---------------------------------------------------------------- Git & SSH
+log "Configuring Git & SSH"
+
+GIT_USER="andguerreiro"
+GIT_EMAIL="andguerreiro@yahoo.com"
+KEY_PATH="$HOME/.ssh/id_ed25519"
+
+git config --global user.name "$GIT_USER"
+git config --global user.email "$GIT_EMAIL"
+git config --global init.defaultBranch main
+
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+
+if [[ ! -f "$KEY_PATH" ]]; then
+    log "Generating SSH key..."
+    ssh-keygen -t ed25519 -C "$GIT_EMAIL" -f "$KEY_PATH" -N ""
+else
+    log "SSH key already exists at $KEY_PATH, reusing it."
+fi
+
+eval "$(ssh-agent -s)" >/dev/null
+ssh-add "$KEY_PATH" 2>/dev/null || true
+
+SSH_CONFIG="$HOME/.ssh/config"
+if ! grep -q "Host github.com" "$SSH_CONFIG" 2>/dev/null; then
+    cat >> "$SSH_CONFIG" <<EOF_SSH
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile $KEY_PATH
+    IdentitiesOnly yes
+EOF_SSH
+fi
+chmod 600 "$SSH_CONFIG"
+
+# ---------------------------------------------------------------- Dark mode
+log "Applying dark mode"
+
+gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' || true
+gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark' || true
+
+# Firefox: follow the system dark preference for website content
+sudo mkdir -p /etc/firefox/policies
+write_file /etc/firefox/policies/policies.json root <<'EOF_FIREFOX'
+{
+    "policies": {
+        "Preferences": {
+            "layout.css.prefers-color-scheme.content-override": {
+                "Value": 2,
+                "Status": "locked"
+            }
+        }
+    }
+}
+EOF_FIREFOX
 
 # ---------------------------------------------------------------- services
 log "Enabling services"
@@ -249,14 +310,18 @@ hl.config({
 local mod = "SUPER"
 
 -- Apps
-hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
-hl.bind(mod .. " + D",      hl.dsp.exec_cmd(menu))
+hl.bind(mod .. " + Return",  hl.dsp.exec_cmd(terminal))
+hl.bind(mod .. " + space",   hl.dsp.exec_cmd(menu))
+hl.bind(mod .. " + w",       hl.dsp.exec_cmd("firefox"))
 
 -- Windows
 hl.bind(mod .. " + Q", hl.dsp.window.close())
 hl.bind(mod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
 hl.bind(mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mod .. " + T", hl.dsp.layout("togglesplit")) -- toggle split orientation (dwindle)
+
+-- Maximize the focused window (keeps the bar; not true fullscreen)
+hl.bind(mod .. " + D", hl.dsp.exec_cmd("hyprctl dispatch fullscreen 1"))
 
 -- Exit Hyprland
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exit())
@@ -455,6 +520,10 @@ Next steps:
   3. If Wi-Fi is not connected yet (one time only):
        iwctl station <interface> connect <SSID>
      (use `iwctl device list` to find the interface name)
+
+SSH key created at: ~/.ssh/id_ed25519
+Add the public key to GitHub later:
+  cat ~/.ssh/id_ed25519.pub
 
 USB sticks / external SSDs: mounted automatically under /run/media/<user>/<label> and shown in lsblk.
 Android (MTP): not a block device, so it does not show up in lsblk.
