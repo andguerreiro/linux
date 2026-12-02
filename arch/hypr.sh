@@ -252,7 +252,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
     "modules-center": ["clock"],
     "modules-right": ["pulseaudio"],
     "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
-    "clock": { "format": "{:%b %-d, %Y  %H:%M}", "tooltip": false },
+    "clock": { "format": "{:%b %e, %Y  %H:%M}", "tooltip": false },
     "pulseaudio": {
         "format": "{icon} {volume}%",
         "format-muted": "muted",
@@ -379,3 +379,8 @@ EOF
 fi
 
 log "Done. Reboot to apply everything (i2c group, iwd, services)."
+```[cite: 1]
+
+### Como rodar e conferir
+* Salve o script acima (por exemplo, em `~/hypr.sh`) e rode `bash ~/hypr.sh`[cite: 1].
+* Ao final, recarregue a barra com `pkill -SIGUSR2 waybar` (ou reinicie a sessão) e veja se a data aparece no centro da Waybar.
