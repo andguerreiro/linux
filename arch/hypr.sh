@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, ranger, micro).
-# Run as a regular user after archinstall (Desktop options: Minimal): bash hypr.sh
-# Idempotent; replaced files are backed up as <file>.bak.<timestamp>.
-
 set -euo pipefail
 
 log()  { printf '\n\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
-# write_file DEST [MODE] < content. Uses sudo outside $HOME; backs up a file whose content changes.
-# Writes atomically (temp file in the destination directory + mv) so Hyprland never
-# reloads a missing or partially written config.
 write_file() {
     local dest=$1 mode=${2:-644} s="" tmp dir
     dir=$(dirname "$dest")
     [[ $dest == "$HOME"/* ]] || s=sudo
 
     if [[ -z "$s" ]]; then
-        # Atomic write for files in $HOME: temp file in the same directory, then rename.
         tmp=$(mktemp "$dir/.hypr-sh.XXXXXX")
         cat > "$tmp"
         chmod "$mode" "$tmp"
@@ -31,7 +23,6 @@ write_file() {
         fi
         mv -f "$tmp" "$dest"
     else
-        # Root-owned files: keep the previous behavior.
         tmp=$(mktemp)
         cat > "$tmp"
         $s mkdir -p "$dir"
@@ -68,7 +59,7 @@ log "Default applications"
 mime() { xdg-mime default "$@" || warn "xdg-mime failed for $1"; }
 mime imv.desktop image/{jpeg,png,gif,webp,bmp,svg+xml,avif}
 mime mpv.desktop video/{mp4,x-matroska,webm,quicktime,x-msvideo,mpeg}
-mime micro.desktop text/{plain,markdown,csv,css,x-log,x-readme,x-python,x-python3,x-csrc,x-chdr,x-c++src,x-lua,x-makefile,x-shellscript,xml} \
+mime micro.desktop text/{plain,markdown,csv,css,x-log,x-readme,x-python,x-python3,x-csrc,x-chdr,x-c++src,x-lua,x-makefile,x-shellscript,json,xml,x-yaml,toml} \
     application/{x-shellscript,json,xml,x-yaml,toml}
 
 log "Configuring git and ssh"
@@ -76,7 +67,8 @@ git config --global user.name "andguerreiro"
 git config --global user.email "andguerreiro@yahoo.com"
 git config --global init.defaultBranch main
 
-mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
 [[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
 grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
@@ -85,7 +77,7 @@ Host github.com
 EOF
 chmod 600 "$HOME/.ssh/config"
 
-log "DDC/CI brightness access (i2c group, module, udev rule)"
+log "Configuring DDC/CI brightness access"
 sudo groupadd -rf i2c
 sudo usermod -aG i2c "$USER"
 echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
@@ -96,7 +88,7 @@ sudo modprobe i2c-dev || true
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=i2c-dev
 
-log "System maintenance (paccache, journal limit, zram, dark mode)"
+log "Configuring system maintenance"
 sudo systemctl enable fstrim.timer paccache.timer
 sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
 
@@ -105,7 +97,6 @@ write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
 SystemMaxUse=200M
 EOF
 
-# archinstall usually enables zram already; set it up only if no zram swap is active
 if [[ "$(swapon --show=NAME --noheadings)" != *zram* ]]; then
     sudo pacman -S --needed --noconfirm zram-generator
     write_file /etc/systemd/zram-generator.conf <<'EOF'
@@ -117,7 +108,6 @@ EOF
     sudo systemctl start systemd-zram-setup@zram0.service
 fi
 
-# GTK4/libadwaita apps and Firefox (via portal) read color-scheme from dconf
 write_file /etc/dconf/profile/user <<'EOF'
 user-db:user
 system-db:local
@@ -128,15 +118,10 @@ color-scheme='prefer-dark'
 EOF
 sudo dconf update
 
-log "Detecting DDC/CI bus"
-ddc_bus=$(ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
-[[ -n "$ddc_bus" ]] || die "Could not detect DDC/CI bus. Run 'ddcutil detect' and check the monitor connection."
-
 log "Writing configs to ~/.config"
 
 lua_tmp=$(mktemp)
 cat > "$lua_tmp" <<'EOF_HYPR'
--- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
 local terminal, menu = "foot", "fuzzel"
@@ -169,233 +154,52 @@ hl.config({
 
 local mod = "SUPER"
 
--- Apps
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
 hl.bind(mod .. " + E",      hl.dsp.exec_cmd("foot ranger"))
 hl.bind(mod .. " + M",      hl.dsp.exec_cmd("foot micro"))
-hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
+hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
 
--- Windows
 hl.bind(mod .. " + Q", hl.dsp.window.close())
 hl.bind(mod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
 hl.bind(mod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mod .. " + T", hl.dsp.layout("togglesplit"))
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exit())
 
--- Focus / move (arrows)
 for _, dir in ipairs({ "left", "right", "up", "down" }) do
     hl.bind(mod .. " + " .. dir, hl.dsp.focus({ direction = dir }))
     hl.bind(mod .. " + SHIFT + " .. dir, hl.dsp.window.move({ direction = dir }))
 end
 
--- Workspaces 1-9
 for i = 1, 9 do
     hl.bind(mod .. " + " .. i, hl.dsp.focus({ workspace = i }))
     hl.bind(mod .. " + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
 end
 
--- Mouse (floating windows)
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Brightness (DDC/CI via ddcutil). Bus is detected automatically by hypr.sh.
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("$HOME/.local/bin/monitor-brightness +5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$HOME/.local/bin/monitor-brightness -5"), { locked = true, repeating = true })
 
--- Volume
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
 hl.bind(mod .. " + equal", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true })
 hl.bind(mod .. " + minus", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { repeating = true })
 
--- Media keys (playerctl / MPRIS)
 hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"), { locked = true })
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioStop",  hl.dsp.exec_cmd("playerctl stop"), { locked = true })
 
--- Clipboard history (cliphist + fuzzel, via script)
 hl.bind(mod .. " + V", hl.dsp.exec_cmd("$HOME/.local/bin/clipboard-menu"))
-
--- Power menu (fuzzel + systemctl/hyprshutdown): Poweroff, Reboot, Logout
 hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("$HOME/.local/bin/power-menu"))
 
--- Screenshots (hyprshot, -s = no notification)
 hl.bind("Print", hl.dsp.exec_cmd("hyprshot -s -m region"))
 hl.bind(mod .. " + Print", hl.dsp.exec_cmd("hyprshot -s -m window"))
 hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 
--- Suppress app maximize requests
-hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
-EOF_HYPR
-
-sed -i "s/__DDC_BUS__/${ddc_bus}/" "$lua_tmp"
-write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
-rm -f "$lua_tmp"
-
-write_file "$HOME/.config/ranger/rc.conf" <<'EOF'
-# Ctrl+C / Ctrl+X / Ctrl+V for copy / cut / paste
-map <C-c> copy
-map <C-x> cut
-map <C-v> paste
-
-# Delete key opens the delete confirmation (same as dD)
-map <Delete> console delete
-EOF
-
-write_file "$HOME/.config/foot/foot.ini" <<'EOF'
-[main]
-font=JetBrainsMono Nerd Font Mono:size=11
-pad=6x6
-
-[colors]
-background=111111
-foreground=d0d0d0
-EOF
-
-write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
-[main]
-font=JetBrainsMono Nerd Font:size=12
-terminal=foot
-
-[colors]
-background=111111ee
-text=d0d0d0ff
-match=7aa2f7ff
-selection=1f1f1fff
-selection-text=ffffffff
-selection-match=7aa2f7ff
-border=7aa2f7ff
-EOF
-
-write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
-{
-    "layer": "top", "position": "top", "height": 26, "spacing": 0,
-    "modules-left": ["hyprland/workspaces"],
-    "modules-center": ["clock"],
-    "modules-right": ["pulseaudio"],
-    "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
-    "clock": { "format": "{:%d/%m/%Y  %H:%M}", "tooltip": false },
-    "pulseaudio": {
-        "format": "{icon} {volume}%",
-        "format-muted": "muted",
-        "tooltip": false,
-        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
-        "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] }
-    }
-}
-EOF
-
-write_file "$HOME/.config/waybar/style.css" <<'EOF'
-* { font-family: "JetBrainsMono Nerd Font"; font-size: 13px; border: none; border-radius: 0; min-height: 0; }
-window#waybar { background: #111111; color: #d0d0d0; }
-#workspaces button { padding: 0 8px; color: #777777; background: transparent; }
-#workspaces button.active { color: #ffffff; background: #333333; }
-#workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
-#clock, #pulseaudio { padding: 0 10px; }
-EOF
-
-write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
-hwdec=auto-safe
-EOF
-
-write_file "$HOME/.config/gtk-3.0/settings.ini" <<'EOF'
-[Settings]
-gtk-theme-name=Adwaita-dark
-gtk-application-prefer-dark-theme=true
-EOF
-
-log "Firefox dark theme"
-# Firefox 147+ keeps profiles in ~/.config/mozilla/firefox (older: ~/.mozilla/firefox)
-ff_profiles() {
-    find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
-        -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
-}
-if [[ -z "$(ff_profiles)" ]] && ! pgrep -x firefox >/dev/null; then
-    MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &   # creates the profile
-    for _ in {1..30}; do sleep 1; [[ -n "$(ff_profiles)" ]] && break; done
-    sleep 3
-    pkill -u "$USER" -x firefox || true
-    wait 2>/dev/null || true
-fi
-mapfile -t profiles < <(ff_profiles)
-if (( ${#profiles[@]} )); then
-    for profile in "${profiles[@]}"; do
-        for pref in \
-            'user_pref("layout.css.prefers-color-scheme.content-override", 0);' \
-            'user_pref("browser.theme.content-theme", 0);' \
-            'user_pref("browser.theme.toolbar-theme", 0);'; do
-            grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
-        done
-    done
-    ! pgrep -x firefox >/dev/null || warn "Firefox is running: restart it to apply the dark theme."
-else
-    warn "No Firefox profile found. Open Firefox once, close it and run this script again."
-fi
-
-log "User directories and helper scripts"
-xdg-user-dirs-update
-write_file "$HOME/.local/bin/android-mount" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-mnt="$HOME/mnt/android"; mkdir -p "$mnt"
-mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
-mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
-EOF
-write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-mnt="$HOME/mnt/android"
-fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
-echo "Unmounted."
-EOF
-write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
-case "$choice" in
-    Poweroff) systemctl poweroff ;;
-    Reboot)   systemctl reboot ;;
-    Logout)   hyprshutdown ;;
-esac
-EOF
-write_file "$HOME/.local/bin/clipboard-menu" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
-EOF
-
-log "Hyprland autostart on TTY1"
-profile_file="$HOME/.bash_profile"
-[[ -s "$profile_file" ]] || echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$profile_file"
-grep -q '# >>> hyprland autostart >>>' "$profile_file" || cat >> "$profile_file" <<'EOF'
-
-# >>> hyprland autostart >>>
-export PATH="$HOME/.local/bin:$PATH"
-export EDITOR=micro
-export VISUAL=micro
-[[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_VTNR:-}" == "1" ]] && exec start-hyprland
-# <<< hyprland autostart <<<
-EOF
-
-# Network last: switching /etc/resolv.conf to the resolved stub only works after a reboot
-if systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
-    warn "NetworkManager is enabled; skipping iwd setup."
-else
-    log "Configuring iwd + systemd-resolved"
-    # with systemd-networkd, DHCP is already handled there
-    systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null || write_file /etc/iwd/main.conf <<'EOF'
-[General]
-EnableNetworkConfiguration=true
-[Network]
-NameResolvingService=systemd
-EOF
-    sudo systemctl enable iwd.service systemd-resolved.service
-    sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-fi
-
-log "Done. Reboot to apply everything (i2c group, iwd, services)."
+hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event
