@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (alacritty, fuzzel, waybar, firefox, ranger, micro).
+# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, ranger, micro).
 # Run as a regular user after archinstall (Desktop options: Minimal): bash hypr.sh
 # Idempotent; replaced files are backed up as <file>.bak.<timestamp>.
 
@@ -32,7 +32,7 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    alacritty fuzzel waybar firefox ranger micro \
+    foot fuzzel waybar firefox ranger micro \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot hyprshutdown playerctl \
@@ -110,9 +110,10 @@ write_file "$HOME/.config/hypr/hyprland.lua" <<'EOF_HYPR'
 -- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-local terminal, menu = "alacritty", "fuzzel"
+local terminal, menu = "footclient", "fuzzel"
 
 hl.on("hyprland.start", function()
+    hl.exec_cmd("foot --server")
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
@@ -144,8 +145,8 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("alacritty -e ranger"))
-hl.bind(mod .. " + M",      hl.dsp.exec_cmd("alacritty -e micro"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("footclient -e ranger"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("footclient -e micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -215,19 +216,16 @@ map <C-v> paste
 map <Delete> console delete
 EOF
 
-write_file "$HOME/.config/alacritty/alacritty.toml" <<'EOF'
-[font]
-normal = { family = "JetBrainsMono Nerd Font Mono" }
-size = 11.0
-
-[window]
-padding = { x = 6, y = 6 }
+write_file "$HOME/.config/foot/foot.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font Mono:size=11
+pad=6x6
 EOF
 
 write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
-terminal=alacritty -e
+terminal=footclient -e
 
 [colors]
 background=111111ee
