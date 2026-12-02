@@ -252,7 +252,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
     "modules-center": ["clock"],
     "modules-right": ["pulseaudio"],
     "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
-    "clock": { "format": "{:%d/%m/%Y  %H:%M}", "tooltip": false },
+    "clock": { "format": "{:%b %-d, %Y  %H:%M}", "tooltip": false },
     "pulseaudio": {
         "format": "{icon} {volume}%",
         "format-muted": "muted",
