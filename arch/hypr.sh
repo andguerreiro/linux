@@ -1,149 +1,71 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop
-# (foot, fuzzel, waybar, firefox, mousepad, micro, imv, mpv, git, python).
-#
-# Usage: run as a regular user (with sudo), after the first boot and with a working
-# internet connection:
-#   bash hypr.sh
-#
-# The script is idempotent: running it again will not break anything.
-# Existing config files that get replaced are saved as <file>.bak.<timestamp>.
+# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, mousepad).
+# Run as a regular user: bash hypr.sh
+# Idempotent; replaced configs are backed up as <file>.bak.<timestamp>.
 
 set -euo pipefail
 
-# ---------------------------------------------------------------- options
-SETUP_IWD=1   # 1 = configure iwd (built-in DHCP + systemd-resolved). 0 = leave networking alone.
+SETUP_IWD=1
 
-# ---------------------------------------------------------------- helpers
 log()  { printf '\n\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
-# Write stdin to $1 (using sudo if $2 = root), keeping a backup if the file already exists.
 write_file() {
     local dest="$1" as_root="${2:-user}" tmp
-    tmp="$(mktemp)"
-    cat > "$tmp"
+    tmp="$(mktemp)"; cat > "$tmp"
     if [[ "$as_root" == "root" ]]; then
         sudo mkdir -p "$(dirname "$dest")"
         if sudo test -f "$dest" && ! sudo cmp -s "$tmp" "$dest"; then
             sudo cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
         fi
-        sudo install -m 0644 "$tmp" "$dest"
+        # install to a temp name in the same dir, then rename (atomic: dest never disappears)
+        sudo install -m 0644 "$tmp" "$dest.new.$$" && sudo mv -f "$dest.new.$$" "$dest"
     else
         mkdir -p "$(dirname "$dest")"
         if [[ -f "$dest" ]] && ! cmp -s "$tmp" "$dest"; then
             cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
         fi
-        install -m 0644 "$tmp" "$dest"
+        # install to a temp name in the same dir, then rename (atomic: dest never disappears,
+        # so Hyprland's auto-reload never sees a missing hyprland.lua)
+        install -m 0644 "$tmp" "$dest.new.$$" && mv -f "$dest.new.$$" "$dest"
     fi
     rm -f "$tmp"
 }
 
-# ---------------------------------------------------------------- checks
-[[ $EUID -ne 0 ]] || die "Run this as a regular user, not root (the script uses sudo when needed)."
-command -v sudo >/dev/null || die "sudo not found. Install and configure sudo first."
-command -v pacman >/dev/null || die "This script is for Arch Linux (pacman not found)."
-getent hosts archlinux.org >/dev/null || die "No internet/DNS. Connect first (iwctl station <wlan> connect <SSID>)."
+[[ $EUID -ne 0 ]] || die "Run as a regular user (script uses sudo)."
+command -v sudo >/dev/null || die "sudo not found."
+command -v pacman >/dev/null || die "Arch Linux required (pacman not found)."
+getent hosts archlinux.org >/dev/null || die "No internet/DNS. Connect first."
 
-# ---------------------------------------------------------------- packages
-log "Updating the system and installing packages"
-
+log "Updating system and installing packages"
 PKGS=(
-    # graphical base / session
-    hyprland
-    xorg-xwayland
-    xdg-desktop-portal-hyprland
-    xdg-desktop-portal-gtk
-    mesa
-    vulkan-radeon
-    linux-firmware
-    amd-ucode
-
-    # chosen tools
-    foot
-    fuzzel
-    waybar
-    firefox
-    thunar
-
-    # audio (waybar reads the volume through the pulse compatibility layer)
-    pipewire
-    pipewire-pulse
-    wireplumber
-
-    # networking
-    iwd
-
-    # fonts
-    ttf-jetbrains-mono-nerd
-    noto-fonts
-    noto-fonts-emoji
-
-    # utilities
-    grim
-    slurp
-    wl-clipboard
-    xdg-utils
-
-    # text editors (mousepad = default GUI editor, micro = terminal editor)
-    mousepad
-    micro
-    dconf          # persistent gsettings backend (mousepad preferences)
-
-    # development
-    git
-    python
-
-    # image viewer and video player
-    imv
-    mpv
-
-    # removable storage (USB sticks, external SSDs)
-    udisks2
-    udiskie
-    dosfstools
-    exfatprogs
-    ntfs-3g
-
-    # Android (MTP)
-    libmtp
-    mtpfs
-
-    # extras (file manager, brightness via DDC/CI, polkit, user dirs, qt wayland)
-    ddcutil
-    i2c-tools
-    brightnessctl
-    hyprpolkitagent
-    xdg-user-dirs
-    qt5-wayland
-    qt6-wayland
+    hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
+    mesa vulkan-radeon linux-firmware amd-ucode
+    foot fuzzel waybar firefox thunar
+    pipewire pipewire-pulse wireplumber iwd
+    ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji
+    grim slurp wl-clipboard xdg-utils micro mousepad dconf git openssh python
+    imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g
+    libmtp mtpfs
+    ddcutil i2c-tools brightnessctl hyprpolkitagent xdg-user-dirs
+    qt5-wayland qt6-wayland playerctl
 )
-
 sudo pacman -Syu --needed --noconfirm "${PKGS[@]}"
 
-# imv as the default app for images (used by xdg-open)
-imv_desktop="$(pacman -Ql imv 2>/dev/null | awk '/\/imv\.desktop$/ {print $2}')" || true
-imv_desktop="${imv_desktop%%$'\n'*}"   # first line only
-if [[ -n "${imv_desktop:-}" ]]; then
-    for mt in image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif; do
-        xdg-mime default "$(basename "$imv_desktop")" "$mt" || true
-    done
-fi
+# Default apps for images/videos (xdg-open)
+for app in imv mpv; do
+    desktop="$(pacman -Ql "$app" 2>/dev/null | awk '/\/'"$app"'\.desktop$/ {print $2; exit}')" || true
+    [[ -n "${desktop:-}" ]] || continue
+    if [[ "$app" == "imv" ]]; then
+        mimes=(image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif)
+    else
+        mimes=(video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg)
+    fi
+    for mt in "${mimes[@]}"; do xdg-mime default "$(basename "$desktop")" "$mt" || true; done
+done
 
-# mpv as the default app for videos (used by xdg-open)
-mpv_desktop="$(pacman -Ql mpv 2>/dev/null | awk '/\/mpv\.desktop$/ {print $2}')" || true
-mpv_desktop="${mpv_desktop%%$'\n'*}"   # first line only
-if [[ -n "${mpv_desktop:-}" ]]; then
-    for mt in video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg; do
-        xdg-mime default "$(basename "$mpv_desktop")" "$mt" || true
-    done
-fi
-
-# ---------------------------------------------------------------- mousepad
 log "Setting mousepad as the default GUI text editor"
-
-# Default app for text/code/config files (used by xdg-open and Thunar)
 if [[ -f /usr/share/applications/org.xfce.mousepad.desktop ]]; then
     for mt in \
         text/plain text/markdown text/csv text/css text/x-log text/x-readme \
@@ -153,188 +75,126 @@ if [[ -f /usr/share/applications/org.xfce.mousepad.desktop ]]; then
         xdg-mime default org.xfce.mousepad.desktop "$mt" || true
     done
 else
-    warn "org.xfce.mousepad.desktop not found; skipping the default-app setup for mousepad."
+    warn "org.xfce.mousepad.desktop not found; skipping mousepad default-app setup."
 fi
 
-# Mousepad preferences (GSettings). Each key is only set if it exists in the installed version.
+# Mousepad preferences (GSettings); each key is only set if it exists in the installed version
 gs_set() {   # gs_set <schema> <key> <value>
     gsettings list-keys "$1" 2>/dev/null | grep -qx "$2" || return 0
     gsettings set "$1" "$2" "$3" || true
 }
-
 mousepad_config() {
-    local v=org.xfce.mousepad.preferences.view
-    local w=org.xfce.mousepad.preferences.window
-    gs_set "$v" color-scheme              "'oblivion'"
+    local v=org.xfce.mousepad.preferences.view w=org.xfce.mousepad.preferences.window
+    gs_set "$v" color-scheme               "'oblivion'"
     gs_set "$v" use-default-monospace-font false
-    gs_set "$v" font-name                 "'JetBrainsMono Nerd Font Mono 11'"
-    gs_set "$v" show-line-numbers         true
-    gs_set "$v" highlight-current-line    true
-    gs_set "$v" word-wrap                 false
-    gs_set "$v" auto-indent               true
-    gs_set "$v" insert-spaces             true
-    gs_set "$v" tab-width                 4
-    gs_set "$w" statusbar-visible         true
+    gs_set "$v" font-name                  "'JetBrainsMono Nerd Font Mono 11'"
+    gs_set "$v" show-line-numbers          true
+    gs_set "$v" highlight-current-line     true
+    gs_set "$v" word-wrap                  false
+    gs_set "$v" auto-indent                true
+    gs_set "$v" insert-spaces              true
+    gs_set "$v" tab-width                  4
+    gs_set "$w" statusbar-visible          true
 }
 export -f gs_set mousepad_config
-
 # dbus-run-session makes this work from a plain TTY (no user session bus yet)
 if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
     mousepad_config || warn "Could not apply mousepad preferences."
 elif command -v dbus-run-session >/dev/null; then
     dbus-run-session -- bash -c mousepad_config || warn "Could not apply mousepad preferences."
 else
-    warn "dbus-run-session not found; mousepad preferences not applied (defaults will be used)."
+    warn "dbus-run-session not found; mousepad preferences not applied."
 fi
 
-# ---------------------------------------------------------------- git
-log "Configuring git"
+log "Configuring git, ssh, i2c"
 git config --global user.name "andguerreiro"
 git config --global user.email "andguerreiro@yahoo.com"
 git config --global init.defaultBranch main
 
-# ---------------------------------------------------------------- ssh
-log "Configuring ssh (github)"
-mkdir -p "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
-if [[ ! -f "$HOME/.ssh/id_ed25519" ]]; then
-    ssh-keygen -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
-fi
-if ! grep -q "Host github.com" "$HOME/.ssh/config" 2>/dev/null; then
-    cat >> "$HOME/.ssh/config" <<'EOF_SSH'
+mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+[[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
+grep -q "Host github.com" "$HOME/.ssh/config" 2>/dev/null || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
-EOF_SSH
-fi
+EOF
 chmod 600 "$HOME/.ssh/config" 2>/dev/null || true
 
-# ---------------------------------------------------------------- i2c group (ddcutil)
-log "Adding user to i2c group (for ddcutil brightness control)"
-if ! groups | grep -qw i2c; then
+# i2c access for ddcutil: group, kernel module (i2c-dev) and udev rule
+getent group i2c >/dev/null || sudo groupadd -r i2c
+if ! getent group i2c | cut -d: -f4 | tr ',' '\n' | grep -qx "$USER"; then
     sudo usermod -aG i2c "$USER"
-    warn "Group i2c added. Log out/in or reboot for it to take effect."
+    warn "Group i2c added. Reboot/login required."
+fi
+if ! grep -rqsE '^[[:space:]]*i2c[-_]dev' /usr/lib/modules-load.d /etc/modules-load.d; then
+    echo "i2c-dev" | sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null
+fi
+sudo modprobe i2c-dev 2>/dev/null || true
+if ! grep -rqs 'GROUP="i2c"' /usr/lib/udev/rules.d /etc/udev/rules.d; then
+    write_file /etc/udev/rules.d/45-ddcutil-i2c.rules root <<'EOF'
+KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+EOF
+    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=i2c-dev || true
 fi
 
-# ---------------------------------------------------------------- services
 log "Enabling services"
-
 sudo systemctl enable fstrim.timer
 sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
 
-# ---------------------------------------------------------------- networking (plain iwd)
 if [[ "$SETUP_IWD" == "1" ]]; then
     if systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
-        warn "NetworkManager is enabled; skipping the iwd setup to avoid conflicts."
+        warn "NetworkManager enabled; skipping iwd setup."
     elif systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null; then
-        # Typical result of archinstall's "Copy ISO network configuration": DHCP already handled by networkd.
-        warn "systemd-networkd is already enabled (DHCP). Leaving it as is and only making sure iwd + systemd-resolved are enabled."
+        warn "systemd-networkd already enabled (DHCP). Ensuring iwd + resolved."
         sudo systemctl enable iwd.service systemd-resolved.service
     else
-        log "Configuring iwd (built-in DHCP + systemd-resolved)"
-        write_file /etc/iwd/main.conf root <<'EOF_IWD'
+        log "Configuring iwd (DHCP + systemd-resolved)"
+        write_file /etc/iwd/main.conf root <<'EOF'
 [General]
 EnableNetworkConfiguration=true
-
 [Network]
 NameResolvingService=systemd
-EOF_IWD
+EOF
         sudo systemctl enable iwd.service
         sudo systemctl enable --now systemd-resolved.service
         sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-        warn "iwd is configured but NOT restarted now (to avoid dropping your connection). It takes effect on the next boot."
+        warn "iwd configured; takes effect next boot."
     fi
 fi
 
-# ---------------------------------------------------------------- user configs
-log "Writing configuration files to ~/.config"
+log "Writing configs to ~/.config"
 
-# Hyprland
 write_file "$HOME/.config/hypr/hyprland.lua" <<'EOF_HYPR'
--- ~/.config/hypr/hyprland.lua
--- Minimal config: dwindle, no visual effects, performance first.
--- Based on the official example config of the 0.56 series.
--- Wiki: https://wiki.hypr.land/Configuring/Start/
+-- Minimal Hyprland config (dwindle, no effects, performance first)
+hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-------------------
----- MONITOR  ----
-------------------
--- AOC Q27G4F: 2560x1440. Check the output name and available modes with `hyprctl monitors`.
--- 180 Hz usually requires DisplayPort; over HDMI the limit may be lower.
-hl.monitor({
-    output   = "",
-    mode     = "2560x1440@180",
-    position = "auto",
-    scale    = 1,
-})
+local terminal, menu = "footclient", "fuzzel"
 
----------------------
----- PROGRAMS    ----
----------------------
-local terminal = "footclient"
-local menu     = "fuzzel"
-
--------------------
----- AUTOSTART ----
--------------------
 hl.on("hyprland.start", function()
     hl.exec_cmd("foot --server")
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
-    -- Automount for USB sticks / external SSDs (no tray icon, no notifications)
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
 end)
 
 hl.env("XCURSOR_SIZE", "24")
 
--------------------
----- LOOK      ----
--------------------
 hl.config({
     general = {
-        gaps_in     = 2,
-        gaps_out    = 4,
-        border_size = 2,
-        col = {
-            active_border   = "rgba(ffffffff)",
-            inactive_border = "rgba(333333ff)",
-        },
-        resize_on_border = false,
-        allow_tearing    = false,
-        layout           = "dwindle",
+        gaps_in = 2, gaps_out = 4, border_size = 2, layout = "dwindle",
+        col = { active_border = "rgba(ffffffff)", inactive_border = "rgba(333333ff)" },
+        resize_on_border = false, allow_tearing = false,
     },
-
-    decoration = {
-        rounding = 0,
-        shadow   = { enabled = false },
-        blur     = { enabled = false },
-    },
-
-    animations = {
-        enabled = false,
-    },
-
-    dwindle = {
-        preserve_split = true,
-    },
-
-    misc = {
-        force_default_wallpaper = 0,
-        disable_hyprland_logo   = true,
-    },
-
+    decoration = { rounding = 0, shadow = { enabled = false }, blur = { enabled = false } },
+    animations = { enabled = false },
+    dwindle = { preserve_split = true },
+    misc = { force_default_wallpaper = 0, disable_hyprland_logo = true },
     input = {
-        kb_layout     = "us",
-        kb_options    = "compose:ralt", -- Right Alt as the Compose key
-        follow_mouse  = 1,
-        sensitivity   = 0,
-        accel_profile = "flat",
+        kb_layout = "us", kb_options = "compose:ralt",
+        follow_mouse = 1, sensitivity = 0, accel_profile = "flat",
     },
 })
 
-----------------------
----- KEYBINDINGS  ----
-----------------------
 local mod = "SUPER"
 
 -- Apps
@@ -342,275 +202,215 @@ hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
 hl.bind(mod .. " + E",      hl.dsp.exec_cmd("thunar"))
-
--- Super+D: maximize focused window (toggle, keeps waybar, not real fullscreen)
-hl.bind(mod .. " + D",      hl.dsp.exec_cmd("hyprctl dispatch fullscreen 1"))
+hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
 hl.bind(mod .. " + Q", hl.dsp.window.close())
 hl.bind(mod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
 hl.bind(mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mod .. " + T", hl.dsp.layout("togglesplit")) -- toggle split orientation (dwindle)
-
--- Exit Hyprland
+hl.bind(mod .. " + T", hl.dsp.layout("togglesplit"))
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exit())
 
--- Focus (arrow keys)
-hl.bind(mod .. " + left",  hl.dsp.focus({ direction = "left" }))
-hl.bind(mod .. " + right", hl.dsp.focus({ direction = "right" }))
-hl.bind(mod .. " + up",    hl.dsp.focus({ direction = "up" }))
-hl.bind(mod .. " + down",  hl.dsp.focus({ direction = "down" }))
-
--- Move window (Shift + arrow keys)
-hl.bind(mod .. " + SHIFT + left",  hl.dsp.window.move({ direction = "left" }))
-hl.bind(mod .. " + SHIFT + right", hl.dsp.window.move({ direction = "right" }))
-hl.bind(mod .. " + SHIFT + up",    hl.dsp.window.move({ direction = "up" }))
-hl.bind(mod .. " + SHIFT + down",  hl.dsp.window.move({ direction = "down" }))
+-- Focus / move (arrows)
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+    hl.bind(mod .. " + " .. dir, hl.dsp.focus({ direction = dir }))
+    hl.bind(mod .. " + SHIFT + " .. dir, hl.dsp.window.move({ direction = dir }))
+end
 
 -- Workspaces 1-9
 for i = 1, 9 do
-    hl.bind(mod .. " + " .. i,           hl.dsp.focus({ workspace = i }))
-    hl.bind(mod .. " + SHIFT + " .. i,   hl.dsp.window.move({ workspace = i }))
+    hl.bind(mod .. " + " .. i, hl.dsp.focus({ workspace = i }))
+    hl.bind(mod .. " + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
 end
 
--- Mouse: move/resize floating windows
+-- Mouse (floating windows)
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Monitor brightness via ddcutil (DDC/CI)
--- Correct syntax: `+ 5` / `- 5` (sign before value, space-separated)
+-- Brightness (DDC/CI via ddcutil)
 hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil setvcp 10 + 5"), { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil setvcp 10 - 5"), { locked = true, repeating = true })
 
--- Volume in 1% steps (media keys, if the keyboard sends them, plus fallback shortcuts)
+-- Volume
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
-hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"),      { locked = true, repeating = true })
-hl.bind("XF86AudioMute",        hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),     { locked = true })
-hl.bind(mod .. " + equal",      hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true })
-hl.bind(mod .. " + minus",      hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"),      { repeating = true })
-hl.bind(mod .. " + M",          hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"))
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
+hl.bind(mod .. " + equal", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true })
+hl.bind(mod .. " + minus", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { repeating = true })
+hl.bind(mod .. " + M", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"))
 
--- Region screenshot to the clipboard (needs grim, slurp and wl-clipboard)
+-- Media keys (playerctl / MPRIS)
+hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
+hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"), { locked = true })
+hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
+hl.bind("XF86AudioStop",  hl.dsp.exec_cmd("playerctl stop"), { locked = true })
+
+-- Screenshot to clipboard
 hl.bind("Print", hl.dsp.exec_cmd('grim -g "$(slurp)" - | wl-copy'))
 
-----------------------
----- RULES        ----
-----------------------
--- Ignore maximize requests coming from apps
-hl.window_rule({
-    name  = "suppress-maximize-events",
-    match = { class = ".*" },
-    suppress_event = "maximize",
-})
+-- Suppress app maximize requests
+hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
 
-# foot
-write_file "$HOME/.config/foot/foot.ini" <<'EOF_FOOT'
+write_file "$HOME/.config/foot/foot.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font Mono:size=11
 pad=6x6
-EOF_FOOT
+EOF
 
-# fuzzel
-write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF_FUZZEL'
+write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
 terminal=footclient -e
-EOF_FUZZEL
 
-# waybar: workspaces on the left, date/time in the center, volume on the right
-write_file "$HOME/.config/waybar/config.jsonc" <<'EOF_WAYBAR'
+[colors]
+background=111111ee
+text=d0d0d0
+match=7aa2f7
+selection=1f1f1f
+selection-text=ffffff
+selection-match=7aa2f7
+border=7aa2f7
+EOF
+
+write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
 {
-    "layer": "top",
-    "position": "top",
-    "height": 26,
-    "spacing": 0,
-
+    "layer": "top", "position": "top", "height": 26, "spacing": 0,
     "modules-left": ["hyprland/workspaces"],
     "modules-center": ["clock"],
     "modules-right": ["pulseaudio"],
-
-    "hyprland/workspaces": {
-        "format": "{id}",
-        "disable-scroll": true
-    },
-
-    "clock": {
-        "format": "{:%d/%m/%Y  %H:%M}",
-        "tooltip": false
-    },
-
+    "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
+    "clock": { "format": "{:%d/%m/%Y  %H:%M}", "tooltip": false },
     "pulseaudio": {
         "format": "{icon} {volume}%",
         "format-muted": "muted",
         "tooltip": false,
         "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
-        "format-icons": {
-            "default": ["󰕿", "󰖀", "󰕾"]
-        }
+        "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] }
     }
 }
-EOF_WAYBAR
+EOF
 
-write_file "$HOME/.config/waybar/style.css" <<'EOF_CSS'
-* {
-    font-family: "JetBrainsMono Nerd Font";
-    font-size: 13px;
-    border: none;
-    border-radius: 0;
-    min-height: 0;
-}
+write_file "$HOME/.config/waybar/style.css" <<'EOF'
+* { font-family: "JetBrainsMono Nerd Font"; font-size: 13px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #111111; color: #d0d0d0; }
+#workspaces button { padding: 0 8px; color: #777777; background: transparent; }
+#workspaces button.active { color: #ffffff; background: #333333; }
+#workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
+#clock, #pulseaudio { padding: 0 10px; }
+EOF
 
-window#waybar {
-    background: #111111;
-    color: #d0d0d0;
-}
-
-#workspaces button {
-    padding: 0 8px;
-    color: #777777;
-    background: transparent;
-}
-
-#workspaces button.active {
-    color: #ffffff;
-    background: #333333;
-}
-
-#workspaces button:hover {
-    background: #222222;
-    box-shadow: none;
-    text-shadow: none;
-}
-
-#clock,
-#pulseaudio {
-    padding: 0 10px;
-}
-EOF_CSS
-
-# mpv: hardware decoding (VA-API) when available; falls back to software otherwise
-write_file "$HOME/.config/mpv/mpv.conf" <<'EOF_MPV'
+write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
 hwdec=auto-safe
-EOF_MPV
+EOF
 
-# ---------------------------------------------------------------- dark theme (GTK + Firefox)
 log "Applying dark theme (GTK + Firefox)"
-
 mkdir -p "$HOME/.config/gtk-3.0" "$HOME/.config/gtk-4.0"
-write_file "$HOME/.config/gtk-3.0/settings.ini" <<'EOF_GTK3'
+for v in 3.0 4.0; do
+    write_file "$HOME/.config/gtk-$v/settings.ini" <<'EOF'
 [Settings]
 gtk-theme-name=Adwaita-dark
 gtk-application-prefer-dark-theme=true
-EOF_GTK3
+EOF
+done
 
-write_file "$HOME/.config/gtk-4.0/settings.ini" <<'EOF_GTK4'
-[Settings]
-gtk-theme-name=Adwaita-dark
-gtk-application-prefer-dark-theme=true
-EOF_GTK4
+# Firefox 147+ stores profiles in ~/.config/mozilla/firefox (older: ~/.mozilla/firefox); handle both
+ff_find_profiles() {
+    find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
+        -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
+}
+mapfile -t ff_profiles < <(ff_find_profiles)
 
-FIREFOX_PROFILE="$(find "$HOME/.mozilla/firefox" -maxdepth 1 -type d -name '*.default*' 2>/dev/null | head -n1 || true)"
-if [[ -n "${FIREFOX_PROFILE:-}" ]]; then
-    cat >> "$FIREFOX_PROFILE/user.js" <<'EOF_FF'
-user_pref("layout.css.prefers-color-scheme.content-override", 0);
-user_pref("browser.theme.content-theme", 0);
-user_pref("browser.theme.toolbar-theme", 0);
-EOF_FF
+# First run: no profile yet -> start Firefox headless for a few seconds so it creates the real default profile
+if (( ${#ff_profiles[@]} == 0 )) && ! pgrep -x firefox >/dev/null; then
+    log "Creating the Firefox profile (headless start, a few seconds)"
+    MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &
+    ff_pid=$!
+    for _ in $(seq 1 30); do
+        sleep 1
+        [[ -n "$(ff_find_profiles)" ]] && break
+    done
+    sleep 3    # let it finish writing profiles.ini / prefs.js
+    kill "$ff_pid" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+        pgrep -x firefox >/dev/null || break
+        sleep 1
+    done
+    pkill -u "$USER" -x firefox 2>/dev/null || true
+    wait "$ff_pid" 2>/dev/null || true
+    mapfile -t ff_profiles < <(ff_find_profiles)
 fi
 
-# ---------------------------------------------------------------- default terminal for Thunar (exo-open)
-log "Setting foot as the default terminal for Thunar (exo-open)"
-mkdir -p "$HOME/.config/xfce4"
-write_file "$HOME/.config/xfce4/helpers.rc" <<'EOF_HELPERS'
-TerminalEmulator=foot
-EOF_HELPERS
+if (( ${#ff_profiles[@]} )); then
+    for profile in "${ff_profiles[@]}"; do
+        for pref in \
+            'user_pref("layout.css.prefers-color-scheme.content-override", 0);' \
+            'user_pref("browser.theme.content-theme", 0);' \
+            'user_pref("browser.theme.toolbar-theme", 0);'; do
+            grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
+        done
+    done
+    if pgrep -x firefox >/dev/null; then
+        warn "Firefox is running: restart it to apply the dark theme."
+    fi
+else
+    warn "Could not create a Firefox profile automatically. Open Firefox once, close it and run this script again to apply the dark theme."
+fi
 
-# ---------------------------------------------------------------- xdg user dirs
-log "Creating user directories (Downloads, Documents, etc.)"
+log "Setting foot as Thunar default terminal"
+mkdir -p "$HOME/.config/xfce4"
+write_file "$HOME/.config/xfce4/helpers.rc" <<'EOF'
+TerminalEmulator=foot
+EOF
+
+log "Creating user directories"
 xdg-user-dirs-update
 
-# ---------------------------------------------------------------- Android (MTP)
-log "Installing Android (MTP) helper scripts"
-
-write_file "$HOME/.local/bin/android-mount" <<'EOF_AMOUNT'
+log "Installing Android (MTP) helpers"
+mkdir -p "$HOME/.local/bin"
+write_file "$HOME/.local/bin/android-mount" <<'EOF'
 #!/usr/bin/env bash
-# Mount an Android phone (MTP) at ~/mnt/android. The phone must be unlocked
-# and set to "File transfer" in the USB mode.
 set -euo pipefail
-mnt="$HOME/mnt/android"
-mkdir -p "$mnt"
-if mountpoint -q "$mnt"; then
-    echo "Already mounted at $mnt"
-    exit 0
-fi
-if mtpfs "$mnt"; then
-    echo "Mounted at $mnt"
-else
-    echo "Failed. Unlock the phone and choose 'File transfer (MTP)' in the USB notification." >&2
-    exit 1
-fi
-EOF_AMOUNT
-
-write_file "$HOME/.local/bin/android-umount" <<'EOF_AUMOUNT'
+mnt="$HOME/mnt/android"; mkdir -p "$mnt"
+mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
+mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
+EOF
+write_file "$HOME/.local/bin/android-umount" <<'EOF'
 #!/usr/bin/env bash
 mnt="$HOME/mnt/android"
 fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
 echo "Unmounted."
-EOF_AUMOUNT
-
+EOF
 chmod +x "$HOME/.local/bin/android-mount" "$HOME/.local/bin/android-umount"
 
-# ---------------------------------------------------------------- start Hyprland from TTY1
 log "Setting up Hyprland autostart on TTY1"
-
-PROFILE="$HOME/.bash_profile"
-if [[ ! -s "$PROFILE" ]]; then
-    # make sure ~/.bashrc is still loaded for login shells
-    echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$PROFILE"
-fi
-if ! grep -q '# >>> hyprland autostart >>>' "$PROFILE"; then
-    cat >> "$PROFILE" <<'EOF_PROFILE'
+profile_file="$HOME/.bash_profile"
+[[ -s "$profile_file" ]] || echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$profile_file"
+grep -q '# >>> hyprland autostart >>>' "$profile_file" || cat >> "$profile_file" <<'EOF'
 
 # >>> hyprland autostart >>>
 export PATH="$HOME/.local/bin:$PATH"
 export EDITOR=micro
 export VISUAL=micro
-if [[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_VTNR:-}" == "1" ]]; then
-    exec start-hyprland
-fi
+[[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_VTNR:-}" == "1" ]] && exec start-hyprland
 # <<< hyprland autostart <<<
-EOF_PROFILE
-fi
+EOF
 
-# ---------------------------------------------------------------- done
 log "Done."
-cat <<'EOF_END'
+cat <<'EOF'
 
 Next steps:
   1. Reboot.
-  2. Log in on TTY1: Hyprland starts automatically.
-  3. If Wi-Fi is not connected yet (one time only):
-       iwctl station <interface> connect <SSID>
-     (use `iwctl device list` to find the interface name)
+  2. Log in on TTY1 (Hyprland starts automatically).
+  3. Wi-Fi (one time): iwctl station <iface> connect <SSID>
 
-USB sticks / external SSDs: mounted automatically under /run/media/<user>/<label> and shown in lsblk.
-Android (MTP): not a block device, so it does not show up in lsblk.
-  Use android-mount / android-umount (mounts at ~/mnt/android).
-
-Brightness keys (Fn + brightness up/down) use ddcutil (DDC/CI) and require
-the user to be in the i2c group (handled above). If they do not work after
-reboot, test manually with:
-  ddcutil setvcp 10 55
-
-Text editors:
-  mousepad (GUI) is the default for text/code/config files (xdg-open, Thunar,
-  fuzzel). micro stays as $EDITOR/$VISUAL for the terminal (git commit, sudoedit).
-  To use mousepad there too, change EDITOR/VISUAL in ~/.bash_profile.
-
-Thunar "Open Terminal Here" uses exo-open and reads ~/.config/xfce4/helpers.rc
-(set to `foot` above).
-
-Waybar volume module now shows an icon next to the percentage:
-  low (0-33%) / medium (34-66%) / high (67-100%), and "muted" when muted.
-EOF_END
+USB/SSD: auto-mounted under /run/media/<user>/<label>.
+Android (MTP): android-mount / android-umount (~/mnt/android).
+Brightness: ddcutil (needs i2c group + i2c-dev module, set up above; test: ddcutil setvcp 10 55).
+Thunar terminal: foot (via ~/.config/xfce4/helpers.rc).
+SSH key for GitHub (after logging in to Hyprland): cat ~/.ssh/id_ed25519.pub
+Text editors: mousepad (GUI) is the default for text/code/config files (xdg-open, Thunar,
+  fuzzel); micro stays as $EDITOR/$VISUAL for the terminal (git commit, sudoedit).
+Media keys: playerctl (MPRIS) — works with Firefox/YouTube, Spotify, mpv.
+EOF
