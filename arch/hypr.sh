@@ -202,4 +202,208 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -s -m region"))
 hl.bind(mod .. " + Print", hl.dsp.exec_cmd("hyprshot -s -m window"))
 hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 
-hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event
+hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
+EOF_HYPR
+
+write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
+rm -f "$lua_tmp"
+
+write_file "$HOME/.config/ranger/rc.conf" <<'EOF'
+map <C-c> copy
+map <C-x> cut
+map <C-v> paste
+map <Delete> console delete
+EOF
+
+write_file "$HOME/.config/foot/foot.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font Mono:size=11
+pad=6x6
+
+[colors]
+background=111111
+foreground=d0d0d0
+EOF
+
+write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font:size=12
+terminal=foot
+
+[colors]
+background=111111ee
+text=d0d0d0ff
+match=7aa2f7ff
+selection=1f1f1fff
+selection-text=ffffffff
+selection-match=7aa2f7ff
+border=7aa2f7ff
+EOF
+
+write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
+{
+    "layer": "top", "position": "top", "height": 26, "spacing": 0,
+    "modules-left": ["hyprland/workspaces"],
+    "modules-center": ["clock"],
+    "modules-right": ["pulseaudio"],
+    "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
+    "clock": { "format": "{:%d/%m/%Y  %H:%M}", "tooltip": false },
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "muted",
+        "tooltip": false,
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] }
+    }
+}
+EOF
+
+write_file "$HOME/.config/waybar/style.css" <<'EOF'
+* { font-family: "JetBrainsMono Nerd Font"; font-size: 13px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #111111; color: #d0d0d0; }
+#workspaces button { padding: 0 8px; color: #777777; background: transparent; }
+#workspaces button.active { color: #ffffff; background: #333333; }
+#workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
+#clock, #pulseaudio { padding: 0 10px; }
+EOF
+
+write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
+hwdec=auto-safe
+EOF
+
+write_file "$HOME/.config/gtk-3.0/settings.ini" <<'EOF'
+[Settings]
+gtk-theme-name=Adwaita-dark
+gtk-application-prefer-dark-theme=true
+EOF
+
+log "Configuring Firefox dark theme"
+ff_profiles() {
+    find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
+        -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
+}
+
+if [[ -z "$(ff_profiles)" ]] && ! pgrep -x firefox >/dev/null; then
+    MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &
+    for _ in {1..30}; do
+        sleep 1
+        [[ -n "$(ff_profiles)" ]] && break
+    done
+    sleep 3
+    pkill -u "$USER" -x firefox || true
+    wait 2>/dev/null || true
+fi
+
+mapfile -t profiles < <(ff_profiles)
+if (( ${#profiles[@]} )); then
+    for profile in "${profiles[@]}"; do
+        for pref in \
+            'user_pref("layout.css.prefers-color-scheme.content-override", 0);' \
+            'user_pref("browser.theme.content-theme", 0);' \
+            'user_pref("browser.theme.toolbar-theme", 0);'; do
+            grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
+        done
+    done
+    ! pgrep -x firefox >/dev/null || warn "Firefox is running: restart it to apply the dark theme."
+else
+    warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+fi
+
+log "Creating helper scripts"
+xdg-user-dirs-update
+
+write_file "$HOME/.local/bin/android-mount" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+mnt="$HOME/mnt/android"
+mkdir -p "$mnt"
+mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
+mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
+EOF
+
+write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+mnt="$HOME/mnt/android"
+fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
+echo "Unmounted."
+EOF
+
+write_file "$HOME/.local/bin/monitor-brightness" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+step="${1:-+5}"
+max=100
+
+bus=$(ddcutil detect 2>/dev/null |
+    awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
+
+if [[ -z "$bus" ]]; then
+    hyprctl notify -1 2000 "rgb(ff5555) DDC/CI monitor not detected"
+    exit 1
+fi
+
+current=$(ddcutil --bus "$bus" --noverify getvcp 10 |
+    awk '/current value/ {print $NF}' | tr -d '()')
+
+case "$step" in
+    +*) new=$((current + ${step#+})) ;;
+    -*) new=$((current - ${step#-})) ;;
+    *) new=$step ;;
+esac
+
+(( new < 0 )) && new=0
+(( new > max )) && new=$max
+
+ddcutil --bus "$bus" --noverify --sleep-multiplier 0.1 setvcp 10 "$new"
+
+pct=$(( new * 100 / max ))
+hyprctl notify -1 1200 "rgb(ffffff) Brightness: ${pct}%"
+EOF
+
+write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
+case "$choice" in
+    Poweroff) systemctl poweroff ;;
+    Reboot)   systemctl reboot ;;
+    Logout)   hyprshutdown ;;
+esac
+EOF
+
+write_file "$HOME/.local/bin/clipboard-menu" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
+EOF
+
+log "Configuring Hyprland autostart"
+profile_file="$HOME/.bash_profile"
+[[ -s "$profile_file" ]] || echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$profile_file"
+grep -q '# >>> hyprland autostart >>>' "$profile_file" || cat >> "$profile_file" <<'EOF'
+
+# >>> hyprland autostart >>>
+export PATH="$HOME/.local/bin:$PATH"
+export EDITOR=micro
+export VISUAL=micro
+[[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_VTNR:-}" == "1" ]] && exec start-hyprland
+# <<< hyprland autostart <<<
+EOF
+
+if systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
+    warn "NetworkManager is enabled; skipping iwd setup."
+else
+    log "Configuring iwd and systemd-resolved"
+    systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null || write_file /etc/iwd/main.conf <<'EOF'
+[General]
+EnableNetworkConfiguration=true
+[Network]
+NameResolvingService=systemd
+EOF
+    sudo systemctl enable iwd.service systemd-resolved.service
+    sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
+
+log "Done. Reboot to apply everything (i2c group, iwd, services)."
