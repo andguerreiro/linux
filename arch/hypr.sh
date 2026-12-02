@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, ranger, micro).
+# Arch Linux post-install: minimal Hyprland desktop (alacritty, fuzzel, waybar, firefox, ranger, micro).
 # Run as a regular user: bash hypr.sh
 # Idempotent; replaced configs are backed up as <file>.bak.<timestamp>.
 
@@ -39,7 +39,7 @@ log "Updating system and installing packages"
 PKGS=(
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
     mesa vulkan-radeon linux-firmware amd-ucode
-    foot fuzzel waybar firefox ranger
+    alacritty fuzzel waybar firefox ranger
     pipewire pipewire-pulse wireplumber iwd
     ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji
     grim slurp wl-clipboard xdg-utils micro dconf git openssh python
@@ -64,14 +64,14 @@ for app in imv mpv; do
     for mt in "${mimes[@]}"; do xdg-mime default "$(basename "$desktop")" "$mt" || true; done
 done
 
-# micro as default GUI text editor (opens in foot)
+# micro as default GUI text editor (opens in alacritty)
 mkdir -p "$HOME/.local/share/applications"
 write_file "$HOME/.local/share/applications/micro.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Micro
 Comment=Text editor
-Exec=footclient -e micro %f
+Exec=alacritty -e micro %f
 Terminal=false
 Categories=Utility;TextEditor;
 MimeType=text/plain;text/markdown;text/csv;text/css;text/x-log;text/x-readme;text/x-python;text/x-python3;text/x-csrc;text/x-chdr;text/x-c++src;text/x-lua;text/x-makefile;text/x-shellscript;application/x-shellscript;application/json;application/xml;text/xml;application/x-yaml;application/toml;
@@ -148,10 +148,9 @@ write_file "$HOME/.config/hypr/hyprland.lua" <<'EOF_HYPR'
 -- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-local terminal, menu = "footclient", "fuzzel"
+local terminal, menu = "alacritty", "fuzzel"
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("foot --server")
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
@@ -183,8 +182,8 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("footclient -e ranger"))
-hl.bind(mod .. " + M",      hl.dsp.exec_cmd("footclient -e micro"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("alacritty -e ranger"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("alacritty -e micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -257,16 +256,21 @@ set preview_images true
 set use_preview_script true
 EOF
 
-write_file "$HOME/.config/foot/foot.ini" <<'EOF'
-[main]
-font=JetBrainsMono Nerd Font Mono:size=11
-pad=6x6
+write_file "$HOME/.config/alacritty/alacritty.toml" <<'EOF'
+[font]
+normal = { family = "JetBrainsMono Nerd Font Mono", style = "Regular" }
+bold = { family = "JetBrainsMono Nerd Font Mono", style = "Bold" }
+italic = { family = "JetBrainsMono Nerd Font Mono", style = "Italic" }
+size = 11.0
+
+[window]
+padding = { x = 6, y = 6 }
 EOF
 
 write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
-terminal=footclient -e
+terminal=alacritty -e
 
 [colors]
 background=111111ee
