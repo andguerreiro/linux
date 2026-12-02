@@ -118,6 +118,10 @@ color-scheme='prefer-dark'
 EOF
 sudo dconf update
 
+log "Detecting DDC/CI bus"
+ddc_bus=$(ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
+[[ -n "$ddc_bus" ]] || die "Could not detect DDC/CI bus. Run 'ddcutil detect' and check the monitor connection."
+
 log "Writing configs to ~/.config"
 
 lua_tmp=$(mktemp)
@@ -180,8 +184,8 @@ end
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("$HOME/.local/bin/monitor-brightness +5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$HOME/.local/bin/monitor-brightness -5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
 
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
@@ -205,6 +209,7 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
 
+sed -i "s/__DDC_BUS__/${ddc_bus}/" "$lua_tmp"
 write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
 rm -f "$lua_tmp"
 
@@ -327,39 +332,6 @@ set -euo pipefail
 mnt="$HOME/mnt/android"
 fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
 echo "Unmounted."
-EOF
-
-write_file "$HOME/.local/bin/monitor-brightness" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-step="${1:-+5}"
-max=100
-
-bus=$(ddcutil detect 2>/dev/null |
-    awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
-
-if [[ -z "$bus" ]]; then
-    hyprctl notify -1 2000 "rgb(ff5555) DDC/CI monitor not detected"
-    exit 1
-fi
-
-current=$(ddcutil --bus "$bus" --noverify getvcp 10 |
-    awk '/current value/ {print $NF}' | tr -d '()')
-
-case "$step" in
-    +*) new=$((current + ${step#+})) ;;
-    -*) new=$((current - ${step#-})) ;;
-    *) new=$step ;;
-esac
-
-(( new < 0 )) && new=0
-(( new > max )) && new=$max
-
-ddcutil --bus "$bus" --noverify --sleep-multiplier 0.1 setvcp 10 "$new"
-
-pct=$(( new * 100 / max ))
-hyprctl notify -1 1200 "rgb(ffffff) Brightness: ${pct}%"
 EOF
 
 write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
