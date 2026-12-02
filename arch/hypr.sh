@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, mousepad).
+# Arch Linux post-install: minimal Hyprland desktop (alacritty, fuzzel, waybar, firefox, ranger, micro).
 # Run as a regular user: bash hypr.sh
 # Idempotent; replaced configs are backed up as <file>.bak.<timestamp>.
 
@@ -39,10 +39,10 @@ log "Updating system and installing packages"
 PKGS=(
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
     mesa vulkan-radeon linux-firmware amd-ucode
-    foot fuzzel waybar firefox thunar
+    alacritty fuzzel waybar firefox ranger
     pipewire pipewire-pulse wireplumber iwd
     ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji
-    grim slurp wl-clipboard xdg-utils micro mousepad dconf git openssh python
+    grim slurp wl-clipboard xdg-utils micro dconf git openssh python
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g
     libmtp mtpfs
     ddcutil i2c-tools brightnessctl hyprpolkitagent xdg-user-dirs
@@ -64,45 +64,27 @@ for app in imv mpv; do
     for mt in "${mimes[@]}"; do xdg-mime default "$(basename "$desktop")" "$mt" || true; done
 done
 
-log "Setting mousepad as the default GUI text editor"
-if [[ -f /usr/share/applications/org.xfce.mousepad.desktop ]]; then
-    for mt in \
-        text/plain text/markdown text/csv text/css text/x-log text/x-readme \
-        text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
-        text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
-        application/json application/xml text/xml application/x-yaml application/toml; do
-        xdg-mime default org.xfce.mousepad.desktop "$mt" || true
-    done
-else
-    warn "org.xfce.mousepad.desktop not found; skipping mousepad default-app setup."
-fi
+# micro as default GUI text editor (opens in alacritty)
+mkdir -p "$HOME/.local/share/applications"
+write_file "$HOME/.local/share/applications/micro.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Micro
+Comment=Text editor
+Exec=alacritty -e micro %f
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/csv;text/css;text/x-log;text/x-readme;text/x-python;text/x-python3;text/x-csrc;text/x-chdr;text/x-c++src;text/x-lua;text/x-makefile;text/x-shellscript;application/x-shellscript;application/json;application/xml;text/xml;application/x-yaml;application/toml;
+EOF
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
-# Mousepad preferences (GSettings); each key is only set if it exists in the installed version
-gs_set() {
-    gsettings list-keys "$1" 2>/dev/null | grep -qx "$2" || return 0
-    gsettings set "$1" "$2" "$3" || true
-}
-mousepad_config() {
-    local v=org.xfce.mousepad.preferences.view w=org.xfce.mousepad.preferences.window
-    gs_set "$v" color-scheme               "'oblivion'"
-    gs_set "$v" use-default-monospace-font false
-    gs_set "$v" font-name                  "'JetBrainsMono Nerd Font Mono 11'"
-    gs_set "$v" show-line-numbers          true
-    gs_set "$v" highlight-current-line     true
-    gs_set "$v" word-wrap                  false
-    gs_set "$v" auto-indent                true
-    gs_set "$v" insert-spaces              true
-    gs_set "$v" tab-width                  4
-    gs_set "$w" statusbar-visible          true
-}
-export -f gs_set mousepad_config
-if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
-    mousepad_config || warn "Could not apply mousepad preferences."
-elif command -v dbus-run-session >/dev/null; then
-    dbus-run-session -- bash -c mousepad_config || warn "Could not apply mousepad preferences."
-else
-    warn "dbus-run-session not found; mousepad preferences not applied."
-fi
+for mt in \
+    text/plain text/markdown text/csv text/css text/x-log text/x-readme \
+    text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
+    text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
+    application/json application/xml text/xml application/x-yaml application/toml; do
+    xdg-mime default micro.desktop "$mt" || true
+done
 
 log "Configuring git, ssh, i2c"
 git config --global user.name "andguerreiro"
@@ -166,10 +148,9 @@ write_file "$HOME/.config/hypr/hyprland.lua" <<'EOF_HYPR'
 -- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-local terminal, menu = "footclient", "fuzzel"
+local terminal, menu = "alacritty", "fuzzel"
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("foot --server")
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
@@ -201,8 +182,8 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("thunar"))
-hl.bind(mod .. " + M",      hl.dsp.exec_cmd("mousepad"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("alacritty -e ranger"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("alacritty -e micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -261,16 +242,30 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -m output"))
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
 
-write_file "$HOME/.config/foot/foot.ini" <<'EOF'
-[main]
-font=JetBrainsMono Nerd Font Mono:size=11
-pad=6x6
+write_file "$HOME/.config/ranger/rc.conf" <<'EOF'
+# ranger: Ctrl+C / Ctrl+X / Ctrl+V for copy / cut / paste
+map <C-c> copy
+map <C-x> cut
+map <C-v> paste
+
+# Open text files in micro ($EDITOR)
+set preview_images true
+set use_preview_script true
+EOF
+
+write_file "$HOME/.config/alacritty/alacritty.toml" <<'EOF'
+[font]
+normal = { family = "JetBrainsMono Nerd Font Mono", style = "Regular" }
+size = 11.0
+
+[window]
+padding = { x = 6, y = 6 }
 EOF
 
 write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
-terminal=footclient -e
+terminal=alacritty -e
 
 [colors]
 background=111111ee
@@ -365,12 +360,6 @@ else
     warn "Could not create a Firefox profile automatically. Open Firefox once, close it and run this script again to apply the dark theme."
 fi
 
-log "Setting foot as Thunar default terminal"
-mkdir -p "$HOME/.config/xfce4"
-write_file "$HOME/.config/xfce4/helpers.rc" <<'EOF'
-TerminalEmulator=foot
-EOF
-
 log "Creating user directories"
 xdg-user-dirs-update
 
@@ -430,12 +419,11 @@ Next steps:
 USB/SSD: auto-mounted under /run/media/<user>/<label>.
 Android (MTP): android-mount / android-umount (~/mnt/android).
 Brightness: ddcutil (needs i2c group + i2c-dev module, set up above; test: ddcutil setvcp 10 55).
-Thunar terminal: foot (via ~/.config/xfce4/helpers.rc).
 SSH key for GitHub (after logging in to Hyprland): cat ~/.ssh/id_ed25519.pub
-Text editors: mousepad (GUI) is the default for text/code/config files (xdg-open, Thunar,
-  fuzzel); micro stays as $EDITOR/$VISUAL for the terminal (git commit, sudoedit).
+Text editors: micro is the default for text/code/config files (xdg-open, ranger).
 Media keys: playerctl (MPRIS) — works with Firefox/YouTube, Spotify, mpv.
-Super+M: opens Mousepad.
+Super+E: opens ranger (in alacritty).
+Super+M: opens micro (in alacritty).
 Super+V: clipboard history (cliphist + fuzzel, via clipboard-menu script).
 Super+Shift+V: float/unfloat window.
 Super+Escape: power menu (Poweroff / Reboot / Logout via hyprshutdown).
@@ -444,4 +432,9 @@ Super+Print: screenshot window.
 Super+Shift+Print: screenshot monitor.
 fastfetch: run 'fastfetch' in a terminal to see system info.
 unzip / p7zip: extract ZIP and 7z archives (unzip file.zip, 7z x file.7z).
+
+ranger keys:
+  Ctrl+C = copy, Ctrl+X = cut, Ctrl+V = paste
+  Delete = delete, E = open in micro ($EDITOR), S = open shell here
+  q = quit ranger
 EOF
