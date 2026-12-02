@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, ranger, micro).
+# Arch Linux post-install: minimal Hyprland desktop (alacritty, fuzzel, waybar, firefox, ranger, micro).
 # Run as a regular user after archinstall (Desktop options: Minimal): bash hypr.sh
 # Idempotent; replaced files are backed up as <file>.bak.<timestamp>.
 
@@ -32,7 +32,7 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    foot fuzzel waybar firefox ranger micro \
+    alacritty fuzzel waybar firefox ranger micro \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot hyprshutdown playerctl \
@@ -104,16 +104,20 @@ color-scheme='prefer-dark'
 EOF
 sudo dconf update
 
+log "Detecting DDC/CI bus"
+ddc_bus=$(ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
+[[ -n "$ddc_bus" ]] || die "Could not detect DDC/CI bus. Run 'ddcutil detect' and check the monitor connection."
+
 log "Writing configs to ~/.config"
 
-write_file "$HOME/.config/hypr/hyprland.lua" <<'EOF_HYPR'
+lua_tmp=$(mktemp)
+cat > "$lua_tmp" <<'EOF_HYPR'
 -- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-local terminal, menu = "footclient", "fuzzel"
+local terminal, menu = "alacritty", "fuzzel"
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("foot --server")
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
@@ -145,8 +149,8 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("footclient -e ranger"))
-hl.bind(mod .. " + M",      hl.dsp.exec_cmd("footclient -e micro"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("alacritty -e ranger"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("alacritty -e micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -172,10 +176,9 @@ end
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Brightness (DDC/CI via ddcutil). --bus skips display detection (fast); 6 = /dev/i2c-6 from `ddcutil detect`.
--- If the bus number ever changes, update it here. If DDC errors appear, raise --sleep-multiplier (e.g. 0.3).
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil --bus 6 --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus 6 --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
+-- Brightness (DDC/CI via ddcutil). Bus is detected automatically by hypr.sh.
+hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
 
 -- Volume
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
@@ -206,6 +209,10 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
 
+sed -i "s/__DDC_BUS__/${ddc_bus}/" "$lua_tmp"
+write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
+rm -f "$lua_tmp"
+
 write_file "$HOME/.config/ranger/rc.conf" <<'EOF'
 # Ctrl+C / Ctrl+X / Ctrl+V for copy / cut / paste
 map <C-c> copy
@@ -216,16 +223,19 @@ map <C-v> paste
 map <Delete> console delete
 EOF
 
-write_file "$HOME/.config/foot/foot.ini" <<'EOF'
-[main]
-font=JetBrainsMono Nerd Font Mono:size=11
-pad=6x6
+write_file "$HOME/.config/alacritty/alacritty.toml" <<'EOF'
+[font]
+normal = { family = "JetBrainsMono Nerd Font Mono" }
+size = 11.0
+
+[window]
+padding = { x = 6, y = 6 }
 EOF
 
 write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
-terminal=footclient -e
+terminal=alacritty -e
 
 [colors]
 background=111111ee
@@ -313,6 +323,7 @@ mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose '
 EOF
 write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
 mnt="$HOME/mnt/android"
 fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
 echo "Unmounted."
