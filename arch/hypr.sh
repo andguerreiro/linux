@@ -64,20 +64,7 @@ for app in imv mpv; do
     for mt in "${mimes[@]}"; do xdg-mime default "$(basename "$desktop")" "$mt" || true; done
 done
 
-# micro as default GUI text editor (opens in alacritty)
-mkdir -p "$HOME/.local/share/applications"
-write_file "$HOME/.local/share/applications/micro.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Micro
-Comment=Text editor
-Exec=alacritty -e micro %f
-Terminal=false
-Categories=Utility;TextEditor;
-MimeType=text/plain;text/markdown;text/csv;text/css;text/x-log;text/x-readme;text/x-python;text/x-python3;text/x-csrc;text/x-chdr;text/x-c++src;text/x-lua;text/x-makefile;text/x-shellscript;application/x-shellscript;application/json;application/xml;text/xml;application/x-yaml;application/toml;
-EOF
-update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-
+# micro (official desktop file, with icon) as default text editor
 for mt in \
     text/plain text/markdown text/csv text/css text/x-log text/x-readme \
     text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
@@ -386,7 +373,7 @@ EOF
 write_file "$HOME/.local/bin/power-menu" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Power: ')
 case "$choice" in
     Poweroff) systemctl poweroff ;;
     Reboot)   systemctl reboot ;;
@@ -414,33 +401,3 @@ export VISUAL=micro
 EOF
 
 log "Done."
-cat <<'EOF'
-
-Next steps:
-  1. Reboot.
-  2. Log in on TTY1 (Hyprland starts automatically).
-  3. Wi-Fi (one time): iwctl station <iface> connect <SSID>
-
-USB/SSD: auto-mounted under /run/media/<user>/<label>.
-Android (MTP): android-mount / android-umount (~/mnt/android).
-Brightness: ddcutil (needs i2c group + i2c-dev module, set up above; test: ddcutil setvcp 10 55).
-SSH key for GitHub (after logging in to Hyprland): cat ~/.ssh/id_ed25519.pub
-Text editors: micro is the default for text/code/config files (xdg-open, ranger).
-Media keys: playerctl (MPRIS) — works with Firefox/YouTube, Spotify, mpv.
-Super+E: opens ranger (terminal file manager).
-Super+M: opens micro (terminal text editor).
-Super+V: clipboard history (cliphist + fuzzel, via clipboard-menu script).
-Super+Shift+V: float/unfloat window.
-Super+Escape: power menu (Poweroff / Reboot / Logout via hyprshutdown).
-Print: screenshot region (hyprshot).
-Super+Print: screenshot window.
-Super+Shift+Print: screenshot monitor.
-fastfetch: run 'fastfetch' in a terminal to see system info.
-unzip / p7zip: extract ZIP and 7z archives (unzip file.zip, 7z x file.7z).
-
-ranger keys:
-  Ctrl+C = copy, Ctrl+X = cut, Ctrl+V = paste
-  Delete = delete (opens confirmation, same as dD)
-  E = open in micro ($EDITOR), S = open shell here
-  q = quit ranger
-EOF
