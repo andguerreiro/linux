@@ -47,6 +47,8 @@ PKGS=(
     libmtp mtpfs
     ddcutil i2c-tools brightnessctl hyprpolkitagent xdg-user-dirs
     qt5-wayland qt6-wayland playerctl
+    cliphist hyprshot hyprshutdown
+    fastfetch unzip p7zip
 )
 sudo pacman -Syu --needed --noconfirm "${PKGS[@]}"
 
@@ -171,6 +173,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("waybar")
     hl.exec_cmd("hyprpolkitagent")
     hl.exec_cmd("udiskie --automount --no-tray --no-notify")
+    hl.exec_cmd("wl-paste --type text --watch cliphist store")
+    hl.exec_cmd("wl-paste --type image --watch cliphist store")
 end)
 
 hl.env("XCURSOR_SIZE", "24")
@@ -204,7 +208,7 @@ hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", actio
 -- Windows
 hl.bind(mod .. " + Q", hl.dsp.window.close())
 hl.bind(mod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
-hl.bind(mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
+hl.bind(mod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mod .. " + T", hl.dsp.layout("togglesplit"))
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exit())
 
@@ -242,8 +246,16 @@ hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"), { locked = true
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioStop",  hl.dsp.exec_cmd("playerctl stop"), { locked = true })
 
--- Screenshot to clipboard
-hl.bind("Print", hl.dsp.exec_cmd('grim -g "$(slurp)" - | wl-copy'))
+-- Clipboard history (cliphist + fuzzel, via script)
+hl.bind(mod .. " + V", hl.dsp.exec_cmd("$HOME/.local/bin/clipboard-menu"))
+
+-- Power menu (fuzzel + systemctl/hyprshutdown): Poweroff, Reboot, Logout
+hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("$HOME/.local/bin/power-menu"))
+
+-- Screenshots (hyprshot)
+hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region"))
+hl.bind(mod .. " + Print", hl.dsp.exec_cmd("hyprshot -m window"))
+hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -m output"))
 
 -- Suppress app maximize requests
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
@@ -262,12 +274,12 @@ terminal=footclient -e
 
 [colors]
 background=111111ee
-text=d0d0d0
-match=7aa2f7
-selection=1f1f1f
-selection-text=ffffff
-selection-match=7aa2f7
-border=7aa2f7
+text=d0d0d0ff
+match=7aa2f7ff
+selection=1f1f1fff
+selection-text=ffffffff
+selection-match=7aa2f7ff
+border=7aa2f7ff
 EOF
 
 write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
@@ -362,7 +374,7 @@ EOF
 log "Creating user directories"
 xdg-user-dirs-update
 
-log "Installing Android (MTP) helpers"
+log "Installing Android (MTP) helpers, power menu and clipboard menu"
 mkdir -p "$HOME/.local/bin"
 write_file "$HOME/.local/bin/android-mount" <<'EOF'
 #!/usr/bin/env bash
@@ -377,7 +389,22 @@ mnt="$HOME/mnt/android"
 fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
 echo "Unmounted."
 EOF
-chmod +x "$HOME/.local/bin/android-mount" "$HOME/.local/bin/android-umount"
+write_file "$HOME/.local/bin/power-menu" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Power: ')
+case "$choice" in
+    Poweroff) systemctl poweroff ;;
+    Reboot)   systemctl reboot ;;
+    Logout)   hyprshutdown ;;
+esac
+EOF
+write_file "$HOME/.local/bin/clipboard-menu" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
+EOF
+chmod +x "$HOME/.local/bin/android-mount" "$HOME/.local/bin/android-umount" "$HOME/.local/bin/power-menu" "$HOME/.local/bin/clipboard-menu"
 
 log "Setting up Hyprland autostart on TTY1"
 profile_file="$HOME/.bash_profile"
@@ -409,4 +436,12 @@ Text editors: mousepad (GUI) is the default for text/code/config files (xdg-open
   fuzzel); micro stays as $EDITOR/$VISUAL for the terminal (git commit, sudoedit).
 Media keys: playerctl (MPRIS) — works with Firefox/YouTube, Spotify, mpv.
 Super+M: opens Mousepad.
+Super+V: clipboard history (cliphist + fuzzel, via clipboard-menu script).
+Super+Shift+V: float/unfloat window.
+Super+Escape: power menu (Poweroff / Reboot / Logout via hyprshutdown).
+Print: screenshot region (hyprshot).
+Super+Print: screenshot window.
+Super+Shift+Print: screenshot monitor.
+fastfetch: run 'fastfetch' in a terminal to see system info.
+unzip / p7zip: extract ZIP and 7z archives (unzip file.zip, 7z x file.7z).
 EOF
