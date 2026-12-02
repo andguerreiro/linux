@@ -19,15 +19,12 @@ write_file() {
         if sudo test -f "$dest" && ! sudo cmp -s "$tmp" "$dest"; then
             sudo cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
         fi
-        # install to a temp name in the same dir, then rename (atomic: dest never disappears)
         sudo install -m 0644 "$tmp" "$dest.new.$$" && sudo mv -f "$dest.new.$$" "$dest"
     else
         mkdir -p "$(dirname "$dest")"
         if [[ -f "$dest" ]] && ! cmp -s "$tmp" "$dest"; then
             cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
         fi
-        # install to a temp name in the same dir, then rename (atomic: dest never disappears,
-        # so Hyprland's auto-reload never sees a missing hyprland.lua)
         install -m 0644 "$tmp" "$dest.new.$$" && mv -f "$dest.new.$$" "$dest"
     fi
     rm -f "$tmp"
@@ -79,7 +76,7 @@ else
 fi
 
 # Mousepad preferences (GSettings); each key is only set if it exists in the installed version
-gs_set() {   # gs_set <schema> <key> <value>
+gs_set() {
     gsettings list-keys "$1" 2>/dev/null | grep -qx "$2" || return 0
     gsettings set "$1" "$2" "$3" || true
 }
@@ -97,7 +94,6 @@ mousepad_config() {
     gs_set "$w" statusbar-visible          true
 }
 export -f gs_set mousepad_config
-# dbus-run-session makes this work from a plain TTY (no user session bus yet)
 if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
     mousepad_config || warn "Could not apply mousepad preferences."
 elif command -v dbus-run-session >/dev/null; then
@@ -202,6 +198,7 @@ hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
 hl.bind(mod .. " + E",      hl.dsp.exec_cmd("thunar"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("mousepad"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -237,7 +234,6 @@ hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
 hl.bind(mod .. " + equal", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true })
 hl.bind(mod .. " + minus", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { repeating = true })
-hl.bind(mod .. " + M", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"))
 
 -- Media keys (playerctl / MPRIS)
 hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
@@ -322,7 +318,6 @@ ff_find_profiles() {
 }
 mapfile -t ff_profiles < <(ff_find_profiles)
 
-# First run: no profile yet -> start Firefox headless for a few seconds so it creates the real default profile
 if (( ${#ff_profiles[@]} == 0 )) && ! pgrep -x firefox >/dev/null; then
     log "Creating the Firefox profile (headless start, a few seconds)"
     MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &
@@ -331,7 +326,7 @@ if (( ${#ff_profiles[@]} == 0 )) && ! pgrep -x firefox >/dev/null; then
         sleep 1
         [[ -n "$(ff_find_profiles)" ]] && break
     done
-    sleep 3    # let it finish writing profiles.ini / prefs.js
+    sleep 3
     kill "$ff_pid" 2>/dev/null || true
     for _ in $(seq 1 10); do
         pgrep -x firefox >/dev/null || break
@@ -413,4 +408,5 @@ SSH key for GitHub (after logging in to Hyprland): cat ~/.ssh/id_ed25519.pub
 Text editors: mousepad (GUI) is the default for text/code/config files (xdg-open, Thunar,
   fuzzel); micro stays as $EDITOR/$VISUAL for the terminal (git commit, sudoedit).
 Media keys: playerctl (MPRIS) — works with Firefox/YouTube, Spotify, mpv.
+Super+M: opens Mousepad.
 EOF
