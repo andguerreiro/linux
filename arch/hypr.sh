@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arch Linux post-install: minimal Hyprland desktop (alacritty, fuzzel, waybar, firefox, ranger, micro).
+# Arch Linux post-install: minimal Hyprland desktop (foot, fuzzel, waybar, firefox, ranger, micro).
 # Run as a regular user after archinstall (Desktop options: Minimal): bash hypr.sh
 # Idempotent; replaced files are backed up as <file>.bak.<timestamp>.
 
@@ -10,17 +10,41 @@ warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # write_file DEST [MODE] < content. Uses sudo outside $HOME; backs up a file whose content changes.
+# Writes atomically (temp file in the destination directory + mv) so Hyprland never
+# reloads a missing or partially written config.
 write_file() {
-    local dest=$1 mode=${2:-644} s="" tmp
+    local dest=$1 mode=${2:-644} s="" tmp dir
+    dir=$(dirname "$dest")
     [[ $dest == "$HOME"/* ]] || s=sudo
-    tmp=$(mktemp); cat > "$tmp"
-    $s mkdir -p "$(dirname "$dest")"
-    if $s test -f "$dest"; then
-        if $s cmp -s "$tmp" "$dest"; then rm -f "$tmp"; return; fi
-        $s cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+
+    if [[ -z "$s" ]]; then
+        # Atomic write for files in $HOME: temp file in the same directory, then rename.
+        tmp=$(mktemp "$dir/.hypr-sh.XXXXXX")
+        cat > "$tmp"
+        chmod "$mode" "$tmp"
+        if [[ -f "$dest" ]]; then
+            if cmp -s "$tmp" "$dest"; then
+                rm -f "$tmp"
+                return
+            fi
+            cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        mv -f "$tmp" "$dest"
+    else
+        # Root-owned files: keep the previous behavior.
+        tmp=$(mktemp)
+        cat > "$tmp"
+        $s mkdir -p "$dir"
+        if $s test -f "$dest"; then
+            if $s cmp -s "$tmp" "$dest"; then
+                rm -f "$tmp"
+                return
+            fi
+            $s cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        $s install -m "$mode" "$tmp" "$dest"
+        rm -f "$tmp"
     fi
-    $s install -m "$mode" "$tmp" "$dest"
-    rm -f "$tmp"
 }
 
 [[ $EUID -ne 0 ]] || die "Run as a regular user (script uses sudo)."
@@ -32,7 +56,7 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    alacritty fuzzel waybar firefox ranger micro \
+    foot fuzzel waybar firefox ranger micro \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot hyprshutdown playerctl \
@@ -115,7 +139,7 @@ cat > "$lua_tmp" <<'EOF_HYPR'
 -- Minimal Hyprland config (dwindle, no effects, performance first)
 hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
 
-local terminal, menu = "alacritty", "fuzzel"
+local terminal, menu = "foot", "fuzzel"
 
 hl.on("hyprland.start", function()
     hl.exec_cmd("waybar")
@@ -149,8 +173,8 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("alacritty -e ranger"))
-hl.bind(mod .. " + M",      hl.dsp.exec_cmd("alacritty -e micro"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("foot ranger"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("foot micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })) -- maximize toggle
 
 -- Windows
@@ -223,19 +247,20 @@ map <C-v> paste
 map <Delete> console delete
 EOF
 
-write_file "$HOME/.config/alacritty/alacritty.toml" <<'EOF'
-[font]
-normal = { family = "JetBrainsMono Nerd Font Mono" }
-size = 11.0
+write_file "$HOME/.config/foot/foot.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font Mono:size=11
+pad=6x6
 
-[window]
-padding = { x = 6, y = 6 }
+[colors]
+background=111111
+foreground=d0d0d0
 EOF
 
 write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
 [main]
 font=JetBrainsMono Nerd Font:size=12
-terminal=alacritty -e
+terminal=foot
 
 [colors]
 background=111111ee
@@ -331,7 +356,7 @@ EOF
 write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Power: ')
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
 case "$choice" in
     Poweroff) systemctl poweroff ;;
     Reboot)   systemctl reboot ;;
