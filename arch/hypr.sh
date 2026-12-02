@@ -47,7 +47,7 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    foot fuzzel waybar firefox ranger micro \
+    foot fuzzel waybar firefox ranger micro less \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot hyprshutdown playerctl \
@@ -66,6 +66,11 @@ log "Configuring git and ssh"
 git config --global user.name "andguerreiro"
 git config --global user.email "andguerreiro@yahoo.com"
 git config --global init.defaultBranch main
+git config --global gpg.format ssh
+git config --global user.signingkey "$HOME/.ssh/id_ed25519.pub"
+git config --global commit.gpgsign true
+git config --global tag.gpgsign true
+git config --global push.autoSetupRemote true
 
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
@@ -76,6 +81,9 @@ Host github.com
     IdentitiesOnly yes
 EOF
 chmod 600 "$HOME/.ssh/config"
+
+warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
+cat "$HOME/.ssh/id_ed25519.pub"
 
 log "Configuring DDC/CI brightness access"
 sudo groupadd -rf i2c
@@ -225,7 +233,7 @@ write_file "$HOME/.config/foot/foot.ini" <<'EOF'
 font=JetBrainsMono Nerd Font Mono:size=11
 pad=6x6
 
-[colors]
+[colors-dark]
 background=111111
 foreground=d0d0d0
 EOF
@@ -379,8 +387,3 @@ EOF
 fi
 
 log "Done. Reboot to apply everything (i2c group, iwd, services)."
-```[cite: 1]
-
-### Como rodar e conferir
-* Salve o script acima (por exemplo, em `~/hypr.sh`) e rode `bash ~/hypr.sh`[cite: 1].
-* Ao final, recarregue a barra com `pkill -SIGUSR2 waybar` (ou reinicie a sessão) e veja se a data aparece no centro da Waybar.
