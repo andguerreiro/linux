@@ -34,7 +34,7 @@ sudo pacman -Syu --needed --noconfirm \
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
     ddcutil hyprpolkitagent dconf xdg-utils xdg-user-dirs \
     git openssh python rsync nano fastfetch unzip p7zip pacman-contrib \
-    zram-generator
+    zram-generator bash-completion ufw
 
 log "Writing Hyprland config"
 sudo modprobe i2c-dev || true
@@ -153,6 +153,10 @@ set_mime_defaults imv.desktop \
 set_mime_defaults mpv.desktop \
     video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
 
+set_mime_defaults firefox.desktop \
+    x-scheme-handler/http x-scheme-handler/https x-scheme-handler/about \
+    x-scheme-handler/unknown text/html application/xhtml+xml application/pdf
+
 set_mime_defaults micro.desktop \
     text/plain text/markdown text/csv text/css text/x-log text/x-readme \
     text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
@@ -204,6 +208,12 @@ sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsys
 log "Configuring system services"
 
 sudo systemctl enable fstrim.timer paccache.timer
+
+log "Configuring firewall (ufw)"
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw --force enable
+sudo systemctl enable ufw.service
 sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
 
 write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
@@ -311,7 +321,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     "height": 26,
     "spacing": 0,
     "modules-left": ["hyprland/workspaces"],
-    "modules-center": ["custom/clock"],
+    "modules-center": ["clock"],
     "modules-right": [
         "custom/brightness",
         "pulseaudio"
@@ -322,10 +332,9 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
         "disable-scroll": true
     },
 
-    "custom/clock": {
-        "exec": "date +'%-d %b %H:%M'",
-        "interval": 1,
-        "format": "{}",
+    "clock": {
+        "format": "{:%-d %b %H:%M}",
+        "interval": 60,
         "tooltip": false
     },
 
@@ -347,7 +356,7 @@ window#waybar { background: #111111; color: #d0d0d0; }
 #workspaces button { padding: 0 8px; color: #777777; background: transparent; }
 #workspaces button.active { color: #ffffff; background: #333333; }
 #workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
-#custom-clock, #custom-brightness, #pulseaudio { padding: 0 10px; }
+#clock, #custom-brightness, #pulseaudio { padding: 0 10px; }
 EOF
 
 write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
@@ -408,6 +417,10 @@ fifo="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-brightness"
 mkdir -p "$(dirname "$fifo")"
 [[ -p $fifo ]] || mkfifo "$fifo"
 
+push() {
+    timeout 1 bash -c 'printf "%s\n" "$1" > "$2"' _ "$(get)" "$fifo" &
+}
+
 get() {
     ddcutil --noverify getvcp 10 2>/dev/null |
         sed -nE 's/.*current value[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' |
@@ -417,11 +430,11 @@ get() {
 case "${1:-}" in
     up)
         ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 + 5 >/dev/null 2>&1
-        printf '%s\n' "$(get)" > "$fifo" &
+        push
         ;;
     down)
         ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 - 5 >/dev/null 2>&1
-        printf '%s\n' "$(get)" > "$fifo" &
+        push
         ;;
     watch)
         value=$(get)
@@ -455,9 +468,8 @@ write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 mnt="$HOME/mnt/android"
-mkdir -p "$mnt"
-mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
-mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
+mountpoint -q "$mnt" || { echo "Not mounted"; exit 0; }
+fusermount3 -u "$mnt" && echo "Unmounted $mnt" || { echo "Failed to unmount (is it in use?)." >&2; exit 1; }
 EOF
 
 write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
