@@ -10,8 +10,6 @@ write_file() {
     [[ $dest == "$HOME"/* ]] || sudo=sudo
     tmp=$(mktemp)
     cat > "$tmp"
-    # Skip identical files; replace changed ones atomically so a running
-    # Hyprland never sees its config missing.
     if ! $sudo cmp -s "$tmp" "$dest" 2>/dev/null; then
         $sudo install -D -m "$mode" "$tmp" "$dest.new"
         $sudo mv -f "$dest.new" "$dest"
@@ -41,11 +39,11 @@ sudo pacman -Syu --needed --noconfirm \
 log "Writing Hyprland config"
 sudo modprobe i2c-dev || true
 ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
+
 if [[ -n $ddc_bus ]]; then
-    ddc="ddcutil --bus $ddc_bus --noverify --sleep-multiplier 0.1 setvcp 10"
     ddc_keybinds=$(cat <<EOF_DDC
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("$ddc + 5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$ddc - 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("$HOME/.local/bin/brightness up"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$HOME/.local/bin/brightness down"), { locked = true, repeating = true })
 EOF_DDC
 )
 else
@@ -137,6 +135,7 @@ hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, su
 EOF_HYPR
 
 log "Default applications"
+
 set_mime_defaults() {
     local desktop=$1 mime
     shift
@@ -144,13 +143,16 @@ set_mime_defaults() {
         xdg-mime default "$desktop" "$mime" || warn "xdg-mime failed for $mime"
     done
 }
-# Minimal installs lack these dirs, and xdg-mime fails without them.
+
 mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
 touch "$HOME/.config/mimeapps.list"
+
 set_mime_defaults imv.desktop \
     image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
+
 set_mime_defaults mpv.desktop \
     video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
+
 set_mime_defaults micro.desktop \
     text/plain text/markdown text/csv text/css text/x-log text/x-readme \
     text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
@@ -169,36 +171,45 @@ git config --global push.autoSetupRemote true
 
 install -d -m 700 "$HOME/.ssh"
 [[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
+
 grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 EOF
+
 chmod 600 "$HOME/.ssh/config"
 
 warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
 cat "$HOME/.ssh/id_ed25519.pub"
 
 log "Configuring udev rules (DDC/CI, Keychron)"
+
 sudo groupadd -rf i2c
 sudo usermod -aG i2c "$USER"
 echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
+
 write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
 KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
 EOF
+
 write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
 ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 EOF
+
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsystem-match=usb
 
 log "Configuring system services"
+
 sudo systemctl enable fstrim.timer paccache.timer
 sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
+
 write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
 context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
 EOF
+
 systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
 
 write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
@@ -220,10 +231,12 @@ write_file /etc/dconf/profile/user <<'EOF'
 user-db:user
 system-db:local
 EOF
+
 write_file /etc/dconf/db/local.d/00-dark <<'EOF'
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
 EOF
+
 sudo dconf update || warn "dconf update failed."
 
 write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
@@ -241,8 +254,13 @@ prepend_keymap = [
     { on = "<C-n>", run = "create", desc = "New file/folder" },
     { on = "<C-f>", run = "search --via=fd", desc = "Search" },
     { on = "<C-t>", run = 'shell "foot" --orphan', desc = "Open terminal here" },
+    { on = "M", run = "plugin mount", desc = "Mount manager" },
 ]
 EOF
+
+grep -qs "yazi-rs/plugins:mount" "$HOME/.config/yazi/package.toml" ||
+    ya pkg add yazi-rs/plugins:mount ||
+    warn "mount.yazi not installed; later run: ya pkg add yazi-rs/plugins:mount"
 
 write_file "$HOME/.config/foot/foot.ini" <<'EOF'
 [main]
@@ -269,20 +287,56 @@ selection-match=7aa2f7ff
 border=7aa2f7ff
 EOF
 
-write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
+log "Configuring Waybar"
+
+if [[ -n $ddc_bus ]]; then
+    brightness_module=$(cat <<'EOF'
+        "custom/brightness": {
+            "exec": "$HOME/.local/bin/brightness watch",
+            "format": "{}",
+            "tooltip": false,
+            "on-scroll-up": "$HOME/.local/bin/brightness up",
+            "on-scroll-down": "$HOME/.local/bin/brightness down"
+        },
+EOF
+)
+else
+    brightness_module=''
+fi
+
+write_file "$HOME/.config/waybar/config.jsonc" <<EOF
 {
-    "layer": "top", "position": "top", "height": 26, "spacing": 0,
+    "layer": "top",
+    "position": "top",
+    "height": 26,
+    "spacing": 0,
     "modules-left": ["hyprland/workspaces"],
-    "modules-center": ["clock"],
-    "modules-right": ["pulseaudio"],
-    "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
-    "clock": { "format": "{:%a %e %b %H:%M}", "tooltip": false },
+    "modules-center": ["custom/clock"],
+    "modules-right": [
+        "custom/brightness",
+        "pulseaudio"
+    ],
+
+    "hyprland/workspaces": {
+        "format": "{id}",
+        "disable-scroll": true
+    },
+
+    "custom/clock": {
+        "exec": "date +'%-d %b %H:%M'",
+        "interval": 1,
+        "format": "{}",
+        "tooltip": false
+    },
+
+${brightness_module}
     "pulseaudio": {
-        "format": "{icon} {volume}%",
-        "format-muted": "muted",
+        "format": "󰕾 {volume}%",
+        "format-muted": "󰕾 muted",
         "tooltip": false,
         "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
-        "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] }
+        "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"
     }
 }
 EOF
@@ -293,7 +347,7 @@ window#waybar { background: #111111; color: #d0d0d0; }
 #workspaces button { padding: 0 8px; color: #777777; background: transparent; }
 #workspaces button.active { color: #ffffff; background: #333333; }
 #workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
-#clock, #pulseaudio { padding: 0 10px; }
+#custom-clock, #custom-brightness, #pulseaudio { padding: 0 10px; }
 EOF
 
 write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
@@ -307,6 +361,7 @@ gtk-application-prefer-dark-theme=true
 EOF
 
 log "Configuring Firefox dark theme"
+
 ff_profiles() {
     find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
         -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
@@ -328,18 +383,63 @@ prefs=(
     'user_pref("browser.theme.content-theme", 0);'
     'user_pref("browser.theme.toolbar-theme", 0);'
 )
+
 mapfile -t profiles < <(ff_profiles)
 (( ${#profiles[@]} )) || warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+
 for profile in "${profiles[@]}"; do
     for pref in "${prefs[@]}"; do
         grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
     done
 done
+
 if (( ${#profiles[@]} )) && pgrep -x firefox >/dev/null; then
     warn "Firefox is running: restart it to apply the dark theme."
 fi
 
 log "Creating helper scripts"
+
+if [[ -n $ddc_bus ]]; then
+    write_file "$HOME/.local/bin/brightness" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+fifo="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-brightness"
+mkdir -p "$(dirname "$fifo")"
+[[ -p $fifo ]] || mkfifo "$fifo"
+
+get() {
+    ddcutil --noverify getvcp 10 2>/dev/null |
+        sed -nE 's/.*current value[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' |
+        head -n1
+}
+
+case "${1:-}" in
+    up)
+        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 + 5 >/dev/null 2>&1
+        printf '%s\n' "$(get)" > "$fifo" &
+        ;;
+    down)
+        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 - 5 >/dev/null 2>&1
+        printf '%s\n' "$(get)" > "$fifo" &
+        ;;
+    watch)
+        value=$(get)
+        printf '󰃟 %s%%\n' "${value:-0}"
+        while true; do
+            while read -r value; do
+                printf '󰃟 %s%%\n' "$value"
+            done < "$fifo"
+        done
+        ;;
+    *)
+        echo "usage: brightness {up|down|watch}" >&2
+        exit 1
+        ;;
+esac
+EOF
+fi
+
 xdg-user-dirs-update
 
 write_file "$HOME/.local/bin/android-mount" 755 <<'EOF'
@@ -355,8 +455,9 @@ write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 mnt="$HOME/mnt/android"
-fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
-echo "Unmounted."
+mkdir -p "$mnt"
+mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
+mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
 EOF
 
 write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
@@ -377,8 +478,10 @@ cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
 EOF
 
 log "Configuring Hyprland autostart"
+
 profile_file="$HOME/.bash_profile"
 [[ -s "$profile_file" ]] || echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$profile_file"
+
 grep -q '# >>> hyprland autostart >>>' "$profile_file" || cat >> "$profile_file" <<'EOF'
 
 # >>> hyprland autostart >>>
