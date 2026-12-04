@@ -61,10 +61,18 @@ log "Default applications"
 set_mime_defaults() {
     local desktop=$1 mime_type
     shift
+    if [[ ! -f /usr/share/applications/$desktop && ! -f $HOME/.local/share/applications/$desktop ]]; then
+        warn "$desktop not found; skipping its MIME defaults."
+        return 0
+    fi
     for mime_type in "$@"; do
         xdg-mime default "$desktop" "$mime_type" || warn "xdg-mime failed for $mime_type"
     done
 }
+# Minimal installs have no ~/.config or ~/.local/share/applications yet;
+# xdg-mime fails writing mimeapps.list without them.
+mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
+touch "$HOME/.config/mimeapps.list"
 set_mime_defaults imv.desktop \
     image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
 set_mime_defaults mpv.desktop \
