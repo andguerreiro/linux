@@ -333,7 +333,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     },
 
     "clock": {
-        "format": "{:%-d %b %H:%M}",
+        "format": "{:%d %b %H:%M}",
         "interval": 60,
         "tooltip": false
     },
