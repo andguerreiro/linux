@@ -1,102 +1,447 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Configuration Variables
-GIT_USER="andguerreiro"
-GIT_EMAIL="andguerreiro@yahoo.com"
-KEY_PATH="$HOME/.ssh/id_ed25519"
+log()  { printf '\n\033[1;32m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
-echo "=== 1. Installing KDE & System Apps ==="
-sudo pacman -S --needed --noconfirm \
-    dolphin kate ark gwenview kcalc okular \
-    unrar zip unzip power-profiles-daemon \
-    python3 git npm marksman python-matplotlib python-numpy \
-    nftables localsend glow
+write_file() {
+    local dest=$1 mode=${2:-644} s="" tmp dir
+    dir=$(dirname "$dest")
+    [[ $dest == "$HOME"/* ]] || s=sudo
 
-echo -e "\n=== 2. Configuring Firewall (nftables & UFW) ==="
-sudo tee /etc/nftables.conf > /dev/null <<'EOF'
-#!/usr/sbin/nft -f
-flush ruleset
-table inet filter {
-    chain input {
-        type filter hook input priority filter;
-        policy drop;
-        iifname "lo" accept
-        ct state invalid drop
-        ct state established,related accept
-        meta l4proto icmp accept
-        meta l4proto icmpv6 accept
-    }
-    chain forward {
-        type filter hook forward priority filter;
-        policy drop;
-    }
-    chain output {
-        type filter hook output priority filter;
-        policy accept;
-    }
+    if [[ -z "$s" ]]; then
+        mkdir -p "$dir"
+        tmp=$(mktemp "$dir/.hypr-sh.XXXXXX")
+        cat > "$tmp"
+        chmod "$mode" "$tmp"
+        if [[ -f "$dest" ]]; then
+            if cmp -s "$tmp" "$dest"; then
+                rm -f "$tmp"
+                return
+            fi
+            cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        mv -f "$tmp" "$dest"
+    else
+        tmp=$(mktemp)
+        cat > "$tmp"
+        $s mkdir -p "$dir"
+        if $s test -f "$dest"; then
+            if $s cmp -s "$tmp" "$dest"; then
+                rm -f "$tmp"
+                return
+            fi
+            $s cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        $s install -m "$mode" "$tmp" "$dest"
+        rm -f "$tmp"
+    fi
 }
-EOF
-sudo nft -c -f /etc/nftables.conf
-sudo systemctl enable --now nftables
-if systemctl is-active --quiet ufw; then
-    sudo ufw allow from 192.168.15.0/24 to any port 53317 proto tcp
-    sudo ufw allow from 192.168.15.0/24 to any port 53317 proto udp
-fi
 
-echo -e "\n=== 3. Configuring Git & SSH ==="
-git config --global user.name "$GIT_USER"
-git config --global user.email "$GIT_EMAIL"
+[[ $EUID -ne 0 ]] || die "Run as a regular user (script uses sudo)."
+command -v sudo >/dev/null || die "sudo not found."
+command -v pacman >/dev/null || die "Arch Linux required (pacman not found)."
+getent hosts archlinux.org >/dev/null || die "No internet/DNS. Connect first."
+
+log "Updating system and installing packages"
+sudo pacman -Syu --needed --noconfirm \
+    hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
+    mesa vulkan-radeon \
+    foot fuzzel waybar firefox yazi micro less \
+    ffmpeg poppler fd ripgrep fzf jq imagemagick \
+    pipewire pipewire-pulse wireplumber iwd \
+    ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
+    wl-clipboard cliphist hyprshot playerctl \
+    imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
+    ddcutil hyprpolkitagent dconf xdg-utils xdg-user-dirs \
+    git openssh python rsync nano fastfetch unzip p7zip pacman-contrib
+
+log "Default applications"
+set_mime_defaults() {
+    local desktop=$1 mime_type
+    shift
+    if [[ ! -f /usr/share/applications/$desktop && ! -f $HOME/.local/share/applications/$desktop ]]; then
+        warn "$desktop not found; skipping its MIME defaults."
+        return 0
+    fi
+    for mime_type in "$@"; do
+        xdg-mime default "$desktop" "$mime_type" || warn "xdg-mime failed for $mime_type"
+    done
+}
+# Minimal installs have no ~/.config or ~/.local/share/applications yet;
+# xdg-mime fails writing mimeapps.list without them.
+mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
+touch "$HOME/.config/mimeapps.list"
+set_mime_defaults imv.desktop \
+    image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
+set_mime_defaults mpv.desktop \
+    video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
+set_mime_defaults micro.desktop \
+    text/plain text/markdown text/csv text/css text/x-log text/x-readme \
+    text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
+    text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
+    application/json application/xml application/x-yaml application/toml
+
+log "Configuring git and ssh"
+git config --global user.name "andguerreiro"
+git config --global user.email "andguerreiro@yahoo.com"
 git config --global init.defaultBranch main
+git config --global gpg.format ssh
+git config --global user.signingkey "$HOME/.ssh/id_ed25519.pub"
+git config --global commit.gpgsign true
+git config --global tag.gpgsign true
+git config --global push.autoSetupRemote true
 
-mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-if [ ! -f "$KEY_PATH" ]; then
-    ssh-keygen -t ed25519 -C "$GIT_EMAIL" -f "$KEY_PATH" -N ""
-fi
-eval "$(ssh-agent -s)" > /dev/null
-ssh-add "$KEY_PATH"
-
-SSH_CONFIG="$HOME/.ssh/config"
-if ! grep -q "Host github.com" "$SSH_CONFIG" 2>/dev/null; then
-    cat >> "$SSH_CONFIG" <<EOF
-
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+[[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
+grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
-    HostName github.com
-    User git
-    IdentityFile $KEY_PATH
+    IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 EOF
-fi
-chmod 600 "$SSH_CONFIG"
+chmod 600 "$HOME/.ssh/config"
 
-echo -e "\n=== 4. Setting up UDEV Rules (Keychron & VXE) ==="
-sudo tee /etc/udev/rules.d/99-keychron.rules > /dev/null <<'EOF'
+warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
+cat "$HOME/.ssh/id_ed25519.pub"
+
+log "Configuring DDC/CI brightness access"
+sudo groupadd -rf i2c
+sudo usermod -aG i2c "$USER"
+echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
+write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
+KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+EOF
+sudo modprobe i2c-dev || true
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=i2c-dev
+
+log "Configuring Keychron UDEV rules"
+write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
 ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
 EOF
-sudo tee /etc/udev/rules.d/90-keychron-link.rules > /dev/null <<'EOF'
-ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="3434", ATTR{idProduct}=="d030", TEST=="power/control", ATTR{power/control}="on"
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
+
+log "Configuring system maintenance"
+sudo systemctl enable fstrim.timer paccache.timer
+sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
+
+log "Configuring PipeWire sample rates"
+write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
+context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
 EOF
-sudo tee /etc/udev/rules.d/99-vxe.rules > /dev/null <<'EOF'
-ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3554", MODE="0666", GROUP="wheel"
-ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3554", MODE="0666", GROUP="wheel"
+systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
+
+write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
+[Journal]
+SystemMaxUse=200M
 EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger
 
-echo -e "\n=== 5. Configuring PipeWire Sample Rates ==="
-mkdir -p ~/.config/pipewire/pipewire.conf.d/
-echo 'context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }' > ~/.config/pipewire/pipewire.conf.d/custom-rates.conf
-systemctl --user restart pipewire pipewire-pulse wireplumber || true
+if [[ "$(swapon --show=NAME --noheadings)" != *zram* ]]; then
+    sudo pacman -S --needed --noconfirm zram-generator
+    write_file /etc/systemd/zram-generator.conf <<'EOF'
+[zram0]
+zram-size = min(ram / 2, 4096)
+compression-algorithm = zstd
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl start systemd-zram-setup@zram0.service
+fi
 
-echo -e "\n=== 6. System Cleanup & Boot Settings ==="
-sudo bootctl set-timeout 0
-pacman -Q vim &>/dev/null && sudo pacman -Rns --noconfirm vim
-sudo pacman -Rdd --noconfirm discover || true
+write_file /etc/dconf/profile/user <<'EOF'
+user-db:user
+system-db:local
+EOF
+write_file /etc/dconf/db/local.d/00-dark <<'EOF'
+[org/gnome/desktop/interface]
+color-scheme='prefer-dark'
+EOF
+sudo dconf update
 
-echo -e "\n=============================================================="
-echo " SETUP COMPLETE!"
-echo " Your public SSH key (copy everything below to GitHub):"
-echo "=============================================================="
-cat "$KEY_PATH.pub"
-echo "=============================================================="
-echo "⚠️  System updated and secured. Reboot recommended."
+log "Detecting DDC/CI bus"
+ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
+if [[ -z "$ddc_bus" ]]; then
+    warn "No DDC/CI monitor detected. Brightness hotkeys will be omitted; other setup will continue."
+fi
+
+log "Writing configs to ~/.config"
+
+lua_tmp=$(mktemp)
+cat > "$lua_tmp" <<'EOF_HYPR'
+hl.monitor({ output = "*", mode = "preferred", position = "auto", scale = 1 })
+
+local terminal, menu = "foot", "fuzzel"
+
+hl.on("hyprland.start", function()
+    hl.exec_cmd("waybar")
+    hl.exec_cmd("hyprpolkitagent")
+    hl.exec_cmd("udiskie --automount --no-tray --no-notify")
+    hl.exec_cmd("wl-paste --type text --watch cliphist store")
+    hl.exec_cmd("wl-paste --type image --watch cliphist store")
+end)
+
+hl.env("XCURSOR_SIZE", "24")
+
+hl.config({
+    general = {
+        gaps_in = 2, gaps_out = 4, border_size = 2, layout = "dwindle",
+        col = { active_border = "rgba(ffffffff)", inactive_border = "rgba(333333ff)" },
+        resize_on_border = false, allow_tearing = false,
+    },
+    decoration = { rounding = 0, shadow = { enabled = false }, blur = { enabled = false } },
+    animations = { enabled = false },
+    dwindle = { preserve_split = true },
+    misc = { force_default_wallpaper = 0, disable_hyprland_logo = true },
+    input = {
+        kb_layout = "us", kb_options = "compose:ralt",
+        follow_mouse = 1, sensitivity = 0, accel_profile = "flat",
+    },
+})
+
+local mod = "SUPER"
+
+hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
+hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
+hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("foot yazi"))
+hl.bind(mod .. " + M",      hl.dsp.exec_cmd("foot micro"))
+hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
+
+hl.bind(mod .. " + Q", hl.dsp.window.close())
+hl.bind(mod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
+hl.bind(mod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))
+hl.bind(mod .. " + T", hl.dsp.layout("togglesplit"))
+hl.bind(mod .. " + SHIFT + E", hl.dsp.exit())
+
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+    hl.bind(mod .. " + " .. dir, hl.dsp.focus({ direction = dir }))
+    hl.bind(mod .. " + SHIFT + " .. dir, hl.dsp.window.move({ direction = dir }))
+end
+
+for i = 1, 9 do
+    hl.bind(mod .. " + " .. i, hl.dsp.focus({ workspace = i }))
+    hl.bind(mod .. " + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
+end
+
+hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
+hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
+
+__DDC_KEYBINDS__
+
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
+hl.bind(mod .. " + equal", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true })
+hl.bind(mod .. " + minus", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { repeating = true })
+
+hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
+hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"), { locked = true })
+hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
+hl.bind("XF86AudioStop",  hl.dsp.exec_cmd("playerctl stop"), { locked = true })
+
+hl.bind(mod .. " + V", hl.dsp.exec_cmd("$HOME/.local/bin/clipboard-menu"))
+hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("$HOME/.local/bin/power-menu"))
+
+hl.bind("Print", hl.dsp.exec_cmd("hyprshot -s -m region"))
+hl.bind(mod .. " + Print", hl.dsp.exec_cmd("hyprshot -s -m window"))
+hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
+
+hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
+EOF_HYPR
+
+if [[ -n "$ddc_bus" ]]; then
+    ddc_keybinds=$(cat <<EOF_DDC
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
+EOF_DDC
+)
+else
+    ddc_keybinds='-- DDC/CI unavailable: no monitor brightness bindings configured.'
+fi
+lua_content=$(<"$lua_tmp")
+lua_content=${lua_content/__DDC_KEYBINDS__/$ddc_keybinds}
+printf '%s\n' "$lua_content" > "$lua_tmp"
+write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
+rm -f "$lua_tmp"
+
+write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
+[mgr]
+prepend_keymap = [
+    { on = "<C-c>", run = "yank", desc = "Copy" },
+    { on = "<C-x>", run = "yank --cut", desc = "Cut" },
+    { on = "<C-v>", run = "paste", desc = "Paste" },
+    { on = "<Delete>", run = "remove", desc = "Move to trash" },
+    { on = "<S-Delete>", run = "remove --permanently", desc = "Delete permanently" },
+    { on = "<C-a>", run = "toggle_all --state=on", desc = "Select all" },
+    { on = "<S-Down>", run = [ "toggle --state=on", "arrow 1" ], desc = "Select and move down" },
+    { on = "<S-Up>", run = [ "toggle --state=on", "arrow -1" ], desc = "Select and move up" },
+    { on = "<F2>", run = "rename", desc = "Rename" },
+    { on = "<C-n>", run = "create", desc = "New file/folder" },
+    { on = "<C-f>", run = "search --via=fd", desc = "Search" },
+    { on = "<C-t>", run = 'shell "foot" --orphan', desc = "Open terminal here" },
+]
+EOF
+
+write_file "$HOME/.config/foot/foot.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font Mono:size=11
+pad=6x6
+
+[colors-dark]
+background=111111
+foreground=d0d0d0
+EOF
+
+write_file "$HOME/.config/fuzzel/fuzzel.ini" <<'EOF'
+[main]
+font=JetBrainsMono Nerd Font:size=12
+terminal=foot
+
+[colors]
+background=111111ee
+text=d0d0d0ff
+match=7aa2f7ff
+selection=1f1f1fff
+selection-text=ffffffff
+selection-match=7aa2f7ff
+border=7aa2f7ff
+EOF
+
+write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
+{
+    "layer": "top", "position": "top", "height": 26, "spacing": 0,
+    "modules-left": ["hyprland/workspaces"],
+    "modules-center": ["clock"],
+    "modules-right": ["pulseaudio"],
+    "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
+    "clock": { "format": "{:%a %e %b %H:%M}", "tooltip": false },
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "muted",
+        "tooltip": false,
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "format-icons": { "default": ["󰕿", "󰖀", "󰕾"] }
+    }
+}
+EOF
+
+write_file "$HOME/.config/waybar/style.css" <<'EOF'
+* { font-family: "JetBrainsMono Nerd Font"; font-size: 13px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #111111; color: #d0d0d0; }
+#workspaces button { padding: 0 8px; color: #777777; background: transparent; }
+#workspaces button.active { color: #ffffff; background: #333333; }
+#workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
+#clock, #pulseaudio { padding: 0 10px; }
+EOF
+
+write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
+hwdec=auto-safe
+EOF
+
+write_file "$HOME/.config/gtk-3.0/settings.ini" <<'EOF'
+[Settings]
+gtk-theme-name=Adwaita-dark
+gtk-application-prefer-dark-theme=true
+EOF
+
+log "Configuring Firefox dark theme"
+ff_profiles() {
+    find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
+        -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
+}
+
+if [[ -z "$(ff_profiles)" ]] && ! pgrep -x firefox >/dev/null; then
+    MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &
+    for _ in {1..30}; do
+        sleep 1
+        [[ -n "$(ff_profiles)" ]] && break
+    done
+    sleep 3
+    pkill -u "$USER" -x firefox || true
+    wait 2>/dev/null || true
+fi
+
+mapfile -t profiles < <(ff_profiles)
+if (( ${#profiles[@]} )); then
+    for profile in "${profiles[@]}"; do
+        for pref in \
+            'user_pref("layout.css.prefers-color-scheme.content-override", 0);' \
+            'user_pref("browser.theme.content-theme", 0);' \
+            'user_pref("browser.theme.toolbar-theme", 0);'; do
+            grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
+        done
+    done
+    ! pgrep -x firefox >/dev/null || warn "Firefox is running: restart it to apply the dark theme."
+else
+    warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+fi
+
+log "Creating helper scripts"
+xdg-user-dirs-update
+
+write_file "$HOME/.local/bin/android-mount" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+mnt="$HOME/mnt/android"
+mkdir -p "$mnt"
+mountpoint -q "$mnt" && { echo "Already mounted"; exit 0; }
+mtpfs "$mnt" && echo "Mounted at $mnt" || { echo "Failed. Unlock phone, choose 'File transfer (MTP)'." >&2; exit 1; }
+EOF
+
+write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+mnt="$HOME/mnt/android"
+fusermount3 -u "$mnt" 2>/dev/null || fusermount -u "$mnt"
+echo "Unmounted."
+EOF
+
+write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
+case "$choice" in
+    Poweroff) systemctl poweroff ;;
+    Reboot)   systemctl reboot ;;
+    Logout)   hyprctl dispatch exit ;;
+esac
+EOF
+
+write_file "$HOME/.local/bin/clipboard-menu" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
+EOF
+
+log "Configuring Hyprland autostart"
+profile_file="$HOME/.bash_profile"
+[[ -s "$profile_file" ]] || echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' > "$profile_file"
+grep -q '# >>> hyprland autostart >>>' "$profile_file" || cat >> "$profile_file" <<'EOF'
+
+# >>> hyprland autostart >>>
+export PATH="$HOME/.local/bin:$PATH"
+export EDITOR=micro
+export VISUAL=micro
+[[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_VTNR:-}" == "1" ]] && exec start-hyprland
+# <<< hyprland autostart <<<
+EOF
+
+if systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
+    warn "NetworkManager is enabled; skipping iwd setup."
+else
+    log "Configuring iwd and systemd-resolved"
+    systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null || write_file /etc/iwd/main.conf <<'EOF'
+[General]
+EnableNetworkConfiguration=true
+[Network]
+NameResolvingService=systemd
+EOF
+    sudo systemctl enable iwd.service systemd-resolved.service
+    sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
+
+log "Done. Reboot to apply everything (i2c group, iwd, services)."
