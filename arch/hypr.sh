@@ -322,6 +322,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     "modules-left": ["hyprland/workspaces"],
     "modules-center": ["clock"],
     "modules-right": [
+        "mpris",
         "custom/brightness",
         "pulseaudio"
     ],
@@ -338,6 +339,15 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     },
 
 ${brightness_module}
+    "mpris": {
+        "format": "▶\ufe0e {title}, {artist}",
+        "format-paused": "⏸\ufe0e {title}, {artist}",
+        "max-length": 50,
+        "tooltip": false,
+        "hide-empty-text": true,
+        "margin": "0 20px 0 0"
+    },
+
     "pulseaudio": {
         "format": "󰕾 {volume}%",
         "format-muted": "󰕾 muted",
@@ -356,6 +366,7 @@ window#waybar { background: #111111; color: #d0d0d0; }
 #workspaces button.active { color: #ffffff; background: #333333; }
 #workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
 #clock, #custom-brightness, #pulseaudio { padding: 0 10px; }
+#mpris { padding: 0 14px 0 0; }
 EOF
 
 write_file "$HOME/.config/mpv/mpv.conf" <<'EOF'
