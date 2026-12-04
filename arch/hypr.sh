@@ -10,7 +10,12 @@ write_file() {
     [[ $dest == "$HOME"/* ]] || sudo=sudo
     tmp=$(mktemp)
     cat > "$tmp"
-    $sudo install -D -m "$mode" "$tmp" "$dest"
+    # Skip identical files; replace changed ones atomically so a running
+    # Hyprland never sees its config missing.
+    if ! $sudo cmp -s "$tmp" "$dest" 2>/dev/null; then
+        $sudo install -D -m "$mode" "$tmp" "$dest.new"
+        $sudo mv -f "$dest.new" "$dest"
+    fi
     rm -f "$tmp"
 }
 
@@ -361,7 +366,7 @@ choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
 case "$choice" in
     Poweroff) systemctl poweroff ;;
     Reboot)   systemctl reboot ;;
-    Logout)   hyprctl dispatch exit ;;
+    Logout)   hyprctl dispatch 'hl.dsp.exit()' ;;
 esac
 EOF
 
