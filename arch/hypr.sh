@@ -55,7 +55,7 @@ sudo pacman -Syu --needed --noconfirm \
     wl-clipboard cliphist hyprshot playerctl \
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
     ddcutil hyprpolkitagent dconf xdg-utils xdg-user-dirs \
-    git openssh python rsync fastfetch unzip p7zip pacman-contrib
+    git openssh python rsync nano fastfetch unzip p7zip pacman-contrib
 
 log "Default applications"
 set_mime_defaults() {
