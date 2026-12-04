@@ -47,7 +47,8 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    foot fuzzel waybar firefox ranger micro less \
+    foot fuzzel waybar firefox yazi micro less \
+    ffmpeg poppler fd ripgrep fzf jq imagemagick \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot hyprshutdown playerctl \
@@ -169,7 +170,7 @@ local mod = "SUPER"
 hl.bind(mod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mod .. " + Space",  hl.dsp.exec_cmd(menu))
 hl.bind(mod .. " + W",      hl.dsp.exec_cmd("firefox"))
-hl.bind(mod .. " + E",      hl.dsp.exec_cmd("foot ranger"))
+hl.bind(mod .. " + E",      hl.dsp.exec_cmd("foot yazi"))
 hl.bind(mod .. " + M",      hl.dsp.exec_cmd("foot micro"))
 hl.bind(mod .. " + D",      hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
 
@@ -221,11 +222,22 @@ sed -i "s/__DDC_BUS__/${ddc_bus}/" "$lua_tmp"
 write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
 rm -f "$lua_tmp"
 
-write_file "$HOME/.config/ranger/rc.conf" <<'EOF'
-map <C-c> copy
-map <C-x> cut
-map <C-v> paste
-map <Delete> console delete
+write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
+[mgr]
+prepend_keymap = [
+    { on = "<C-c>", run = "yank", desc = "Copy" },
+    { on = "<C-x>", run = "yank --cut", desc = "Cut" },
+    { on = "<C-v>", run = "paste", desc = "Paste" },
+    { on = "<Delete>", run = "remove", desc = "Move to trash" },
+    { on = "<S-Delete>", run = "remove --permanently", desc = "Delete permanently" },
+    { on = "<C-a>", run = "toggle_all --state=on", desc = "Select all" },
+    { on = "<S-Down>", run = [ "toggle --state=on", "arrow 1" ], desc = "Select and move down" },
+    { on = "<S-Up>", run = [ "toggle --state=on", "arrow -1" ], desc = "Select and move up" },
+    { on = "<F2>", run = "rename", desc = "Rename" },
+    { on = "<C-n>", run = "create", desc = "New file/folder" },
+    { on = "<C-f>", run = "search --via=fd", desc = "Search" },
+    { on = "<C-t>", run = 'shell "foot" --orphan', desc = "Open terminal here" },
+]
 EOF
 
 write_file "$HOME/.config/foot/foot.ini" <<'EOF'
@@ -260,7 +272,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<'EOF'
     "modules-center": ["clock"],
     "modules-right": ["pulseaudio"],
     "hyprland/workspaces": { "format": "{id}", "disable-scroll": true },
-    "clock": { "format": "{:%b %e, %Y  %H:%M}", "tooltip": false },
+    "clock": { "format": "{:%a %e %b %H:%M}", "tooltip": false },
     "pulseaudio": {
         "format": "{icon} {volume}%",
         "format-muted": "muted",
