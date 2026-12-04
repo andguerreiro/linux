@@ -255,7 +255,6 @@ prepend_keymap = [
     { on = "<C-c>", run = "yank", desc = "Copy" },
     { on = "<C-x>", run = "yank --cut", desc = "Cut" },
     { on = "<C-v>", run = "paste", desc = "Paste" },
-    { on = "<Delete>", run = "remove", desc = "Move to trash" },
     { on = "<S-Delete>", run = "remove --permanently", desc = "Delete permanently" },
     { on = "<C-a>", run = "toggle_all --state=on", desc = "Select all" },
     { on = "<S-Down>", run = [ "toggle --state=on", "arrow 1" ], desc = "Select and move down" },
