@@ -11,6 +11,7 @@ write_file() {
     [[ $dest == "$HOME"/* ]] || s=sudo
 
     if [[ -z "$s" ]]; then
+        mkdir -p "$dir"
         tmp=$(mktemp "$dir/.hypr-sh.XXXXXX")
         cat > "$tmp"
         chmod "$mode" "$tmp"
@@ -51,17 +52,28 @@ sudo pacman -Syu --needed --noconfirm \
     ffmpeg poppler fd ripgrep fzf jq imagemagick \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
-    wl-clipboard cliphist hyprshot hyprshutdown playerctl \
+    wl-clipboard cliphist hyprshot playerctl \
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
     ddcutil hyprpolkitagent dconf xdg-utils xdg-user-dirs \
     git openssh python rsync fastfetch unzip p7zip pacman-contrib
 
 log "Default applications"
-mime() { xdg-mime default "$@" || warn "xdg-mime failed for $1"; }
-mime imv.desktop image/{jpeg,png,gif,webp,bmp,svg+xml,avif}
-mime mpv.desktop video/{mp4,x-matroska,webm,quicktime,x-msvideo,mpeg}
-mime micro.desktop text/{plain,markdown,csv,css,x-log,x-readme,x-python,x-python3,x-csrc,x-chdr,x-c++src,x-lua,x-makefile,x-shellscript,json,xml,x-yaml,toml} \
-    application/{x-shellscript,json,xml,x-yaml,toml}
+set_mime_defaults() {
+    local desktop=$1 mime_type
+    shift
+    for mime_type in "$@"; do
+        xdg-mime default "$desktop" "$mime_type" || warn "xdg-mime failed for $mime_type"
+    done
+}
+set_mime_defaults imv.desktop \
+    image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
+set_mime_defaults mpv.desktop \
+    video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
+set_mime_defaults micro.desktop \
+    text/plain text/markdown text/csv text/css text/x-log text/x-readme \
+    text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
+    text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
+    application/json application/xml application/x-yaml application/toml
 
 log "Configuring git and ssh"
 git config --global user.name "andguerreiro"
@@ -128,14 +140,16 @@ EOF
 sudo dconf update
 
 log "Detecting DDC/CI bus"
-ddc_bus=$(ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}')
-[[ -n "$ddc_bus" ]] || die "Could not detect DDC/CI bus. Run 'ddcutil detect' and check the monitor connection."
+ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
+if [[ -z "$ddc_bus" ]]; then
+    warn "No DDC/CI monitor detected. Brightness hotkeys will be omitted; other setup will continue."
+fi
 
 log "Writing configs to ~/.config"
 
 lua_tmp=$(mktemp)
 cat > "$lua_tmp" <<'EOF_HYPR'
-hl.monitor({ output = "", mode = "2560x1440@180", position = "auto", scale = 1 })
+hl.monitor({ output = "*", mode = "preferred", position = "auto", scale = 1 })
 
 local terminal, menu = "foot", "fuzzel"
 
@@ -193,8 +207,7 @@ end
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus __DDC_BUS__ --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
+__DDC_KEYBINDS__
 
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
@@ -218,7 +231,18 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
 
-sed -i "s/__DDC_BUS__/${ddc_bus}/" "$lua_tmp"
+if [[ -n "$ddc_bus" ]]; then
+    ddc_keybinds=$(cat <<EOF_DDC
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
+EOF_DDC
+)
+else
+    ddc_keybinds='-- DDC/CI unavailable: no monitor brightness bindings configured.'
+fi
+lua_content=$(<"$lua_tmp")
+lua_content=${lua_content/__DDC_KEYBINDS__/$ddc_keybinds}
+printf '%s\n' "$lua_content" > "$lua_tmp"
 write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
 rm -f "$lua_tmp"
 
@@ -361,7 +385,7 @@ choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
 case "$choice" in
     Poweroff) systemctl poweroff ;;
     Reboot)   systemctl reboot ;;
-    Logout)   hyprshutdown ;;
+    Logout)   hyprctl dispatch exit ;;
 esac
 EOF
 
