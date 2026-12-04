@@ -6,37 +6,12 @@ warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
 write_file() {
-    local dest=$1 mode=${2:-644} s="" tmp dir
-    dir=$(dirname "$dest")
-    [[ $dest == "$HOME"/* ]] || s=sudo
-
-    if [[ -z "$s" ]]; then
-        mkdir -p "$dir"
-        tmp=$(mktemp "$dir/.hypr-sh.XXXXXX")
-        cat > "$tmp"
-        chmod "$mode" "$tmp"
-        if [[ -f "$dest" ]]; then
-            if cmp -s "$tmp" "$dest"; then
-                rm -f "$tmp"
-                return
-            fi
-            cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
-        fi
-        mv -f "$tmp" "$dest"
-    else
-        tmp=$(mktemp)
-        cat > "$tmp"
-        $s mkdir -p "$dir"
-        if $s test -f "$dest"; then
-            if $s cmp -s "$tmp" "$dest"; then
-                rm -f "$tmp"
-                return
-            fi
-            $s cp -a "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
-        fi
-        $s install -m "$mode" "$tmp" "$dest"
-        rm -f "$tmp"
-    fi
+    local dest=$1 mode=${2:-644} tmp sudo=
+    [[ $dest == "$HOME"/* ]] || sudo=sudo
+    tmp=$(mktemp)
+    cat > "$tmp"
+    $sudo install -D -m "$mode" "$tmp" "$dest"
+    rm -f "$tmp"
 }
 
 [[ $EUID -ne 0 ]] || die "Run as a regular user (script uses sudo)."
@@ -55,22 +30,18 @@ sudo pacman -Syu --needed --noconfirm \
     wl-clipboard cliphist hyprshot playerctl \
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
     ddcutil hyprpolkitagent dconf xdg-utils xdg-user-dirs \
-    git openssh python rsync nano fastfetch unzip p7zip pacman-contrib
+    git openssh python rsync nano fastfetch unzip p7zip pacman-contrib \
+    zram-generator
 
 log "Default applications"
 set_mime_defaults() {
-    local desktop=$1 mime_type
+    local desktop=$1 mime
     shift
-    if [[ ! -f /usr/share/applications/$desktop && ! -f $HOME/.local/share/applications/$desktop ]]; then
-        warn "$desktop not found; skipping its MIME defaults."
-        return 0
-    fi
-    for mime_type in "$@"; do
-        xdg-mime default "$desktop" "$mime_type" || warn "xdg-mime failed for $mime_type"
+    for mime in "$@"; do
+        xdg-mime default "$desktop" "$mime" || warn "xdg-mime failed for $mime"
     done
 }
-# Minimal installs have no ~/.config or ~/.local/share/applications yet;
-# xdg-mime fails writing mimeapps.list without them.
+# Minimal installs lack these dirs, and xdg-mime fails without them.
 mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
 touch "$HOME/.config/mimeapps.list"
 set_mime_defaults imv.desktop \
@@ -93,8 +64,7 @@ git config --global commit.gpgsign true
 git config --global tag.gpgsign true
 git config --global push.autoSetupRemote true
 
-mkdir -p "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
+install -d -m 700 "$HOME/.ssh"
 [[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
 grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
@@ -106,20 +76,28 @@ chmod 600 "$HOME/.ssh/config"
 warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
 cat "$HOME/.ssh/id_ed25519.pub"
 
-log "Configuring DDC/CI brightness access"
+log "Configuring udev rules (DDC/CI, Keychron)"
 sudo groupadd -rf i2c
 sudo usermod -aG i2c "$USER"
 echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
 write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
 KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
 EOF
+write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
+ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
+ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
+EOF
 sudo modprobe i2c-dev || true
 sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=i2c-dev
+sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsystem-match=usb
 
-log "Configuring system maintenance"
+log "Configuring system services"
 sudo systemctl enable fstrim.timer paccache.timer
 sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
+write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
+context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
+EOF
+systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
 
 write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
 [Journal]
@@ -127,7 +105,6 @@ SystemMaxUse=200M
 EOF
 
 if [[ "$(swapon --show=NAME --noheadings)" != *zram* ]]; then
-    sudo pacman -S --needed --noconfirm zram-generator
     write_file /etc/systemd/zram-generator.conf <<'EOF'
 [zram0]
 zram-size = min(ram / 2, 4096)
@@ -147,16 +124,21 @@ color-scheme='prefer-dark'
 EOF
 sudo dconf update
 
-log "Detecting DDC/CI bus"
+log "Writing configs"
 ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
-if [[ -z "$ddc_bus" ]]; then
-    warn "No DDC/CI monitor detected. Brightness hotkeys will be omitted; other setup will continue."
+if [[ -n $ddc_bus ]]; then
+    ddc="ddcutil --bus $ddc_bus --noverify --sleep-multiplier 0.1 setvcp 10"
+    ddc_keybinds=$(cat <<EOF_DDC
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("$ddc + 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$ddc - 5"), { locked = true, repeating = true })
+EOF_DDC
+)
+else
+    warn "No DDC/CI monitor detected; brightness hotkeys omitted."
+    ddc_keybinds='-- DDC/CI unavailable: no brightness bindings.'
 fi
 
-log "Writing configs to ~/.config"
-
-lua_tmp=$(mktemp)
-cat > "$lua_tmp" <<'EOF_HYPR'
+write_file "$HOME/.config/hypr/hyprland.lua" <<EOF_HYPR
 hl.monitor({ output = "*", mode = "preferred", position = "auto", scale = 1 })
 
 local terminal, menu = "foot", "fuzzel"
@@ -215,7 +197,7 @@ end
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
-__DDC_KEYBINDS__
+${ddc_keybinds}
 
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { locked = true, repeating = true })
@@ -238,21 +220,6 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
-
-if [[ -n "$ddc_bus" ]]; then
-    ddc_keybinds=$(cat <<EOF_DDC
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 + 5"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("ddcutil --bus ${ddc_bus} --noverify --sleep-multiplier 0.1 setvcp 10 - 5"), { locked = true, repeating = true })
-EOF_DDC
-)
-else
-    ddc_keybinds='-- DDC/CI unavailable: no monitor brightness bindings configured.'
-fi
-lua_content=$(<"$lua_tmp")
-lua_content=${lua_content/__DDC_KEYBINDS__/$ddc_keybinds}
-printf '%s\n' "$lua_content" > "$lua_tmp"
-write_file "$HOME/.config/hypr/hyprland.lua" < "$lua_tmp"
-rm -f "$lua_tmp"
 
 write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
 [mgr]
@@ -351,19 +318,20 @@ if [[ -z "$(ff_profiles)" ]] && ! pgrep -x firefox >/dev/null; then
     wait 2>/dev/null || true
 fi
 
+prefs=(
+    'user_pref("layout.css.prefers-color-scheme.content-override", 0);'
+    'user_pref("browser.theme.content-theme", 0);'
+    'user_pref("browser.theme.toolbar-theme", 0);'
+)
 mapfile -t profiles < <(ff_profiles)
-if (( ${#profiles[@]} )); then
-    for profile in "${profiles[@]}"; do
-        for pref in \
-            'user_pref("layout.css.prefers-color-scheme.content-override", 0);' \
-            'user_pref("browser.theme.content-theme", 0);' \
-            'user_pref("browser.theme.toolbar-theme", 0);'; do
-            grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
-        done
+(( ${#profiles[@]} )) || warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+for profile in "${profiles[@]}"; do
+    for pref in "${prefs[@]}"; do
+        grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
     done
-    ! pgrep -x firefox >/dev/null || warn "Firefox is running: restart it to apply the dark theme."
-else
-    warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+done
+if (( ${#profiles[@]} )) && pgrep -x firefox >/dev/null; then
+    warn "Firefox is running: restart it to apply the dark theme."
 fi
 
 log "Creating helper scripts"
