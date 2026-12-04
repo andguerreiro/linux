@@ -26,7 +26,7 @@ log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
     hyprland xorg-xwayland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
     mesa vulkan-radeon \
-    foot fuzzel waybar firefox yazi micro less \
+    foot fuzzel waybar firefox yazi micro less btop \
     ffmpeg poppler fd ripgrep fzf jq imagemagick \
     pipewire pipewire-pulse wireplumber iwd \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
