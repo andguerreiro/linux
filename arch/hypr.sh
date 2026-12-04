@@ -33,98 +33,8 @@ sudo pacman -Syu --needed --noconfirm \
     git openssh python rsync nano fastfetch unzip p7zip pacman-contrib \
     zram-generator
 
-log "Default applications"
-set_mime_defaults() {
-    local desktop=$1 mime
-    shift
-    for mime in "$@"; do
-        xdg-mime default "$desktop" "$mime" || warn "xdg-mime failed for $mime"
-    done
-}
-# Minimal installs lack these dirs, and xdg-mime fails without them.
-mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
-touch "$HOME/.config/mimeapps.list"
-set_mime_defaults imv.desktop \
-    image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
-set_mime_defaults mpv.desktop \
-    video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
-set_mime_defaults micro.desktop \
-    text/plain text/markdown text/csv text/css text/x-log text/x-readme \
-    text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
-    text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
-    application/json application/xml application/x-yaml application/toml
-
-log "Configuring git and ssh"
-git config --global user.name "andguerreiro"
-git config --global user.email "andguerreiro@yahoo.com"
-git config --global init.defaultBranch main
-git config --global gpg.format ssh
-git config --global user.signingkey "$HOME/.ssh/id_ed25519.pub"
-git config --global commit.gpgsign true
-git config --global tag.gpgsign true
-git config --global push.autoSetupRemote true
-
-install -d -m 700 "$HOME/.ssh"
-[[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
-grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
-Host github.com
-    IdentityFile ~/.ssh/id_ed25519
-    IdentitiesOnly yes
-EOF
-chmod 600 "$HOME/.ssh/config"
-
-warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
-cat "$HOME/.ssh/id_ed25519.pub"
-
-log "Configuring udev rules (DDC/CI, Keychron)"
-sudo groupadd -rf i2c
-sudo usermod -aG i2c "$USER"
-echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
-write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
-KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
-EOF
-write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
-ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
-ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
-EOF
+log "Writing Hyprland config"
 sudo modprobe i2c-dev || true
-sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsystem-match=usb
-
-log "Configuring system services"
-sudo systemctl enable fstrim.timer paccache.timer
-sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
-write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
-context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
-EOF
-systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
-
-write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
-[Journal]
-SystemMaxUse=200M
-EOF
-
-if [[ "$(swapon --show=NAME --noheadings)" != *zram* ]]; then
-    write_file /etc/systemd/zram-generator.conf <<'EOF'
-[zram0]
-zram-size = min(ram / 2, 4096)
-compression-algorithm = zstd
-EOF
-    sudo systemctl daemon-reload
-    sudo systemctl start systemd-zram-setup@zram0.service
-fi
-
-write_file /etc/dconf/profile/user <<'EOF'
-user-db:user
-system-db:local
-EOF
-write_file /etc/dconf/db/local.d/00-dark <<'EOF'
-[org/gnome/desktop/interface]
-color-scheme='prefer-dark'
-EOF
-sudo dconf update
-
-log "Writing configs"
 ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
 if [[ -n $ddc_bus ]]; then
     ddc="ddcutil --bus $ddc_bus --noverify --sleep-multiplier 0.1 setvcp 10"
@@ -220,6 +130,96 @@ hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("hyprshot -s -m output"))
 
 hl.window_rule({ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" })
 EOF_HYPR
+
+log "Default applications"
+set_mime_defaults() {
+    local desktop=$1 mime
+    shift
+    for mime in "$@"; do
+        xdg-mime default "$desktop" "$mime" || warn "xdg-mime failed for $mime"
+    done
+}
+# Minimal installs lack these dirs, and xdg-mime fails without them.
+mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
+touch "$HOME/.config/mimeapps.list"
+set_mime_defaults imv.desktop \
+    image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
+set_mime_defaults mpv.desktop \
+    video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
+set_mime_defaults micro.desktop \
+    text/plain text/markdown text/csv text/css text/x-log text/x-readme \
+    text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
+    text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
+    application/json application/xml application/x-yaml application/toml
+
+log "Configuring git and ssh"
+git config --global user.name "andguerreiro"
+git config --global user.email "andguerreiro@yahoo.com"
+git config --global init.defaultBranch main
+git config --global gpg.format ssh
+git config --global user.signingkey "$HOME/.ssh/id_ed25519.pub"
+git config --global commit.gpgsign true
+git config --global tag.gpgsign true
+git config --global push.autoSetupRemote true
+
+install -d -m 700 "$HOME/.ssh"
+[[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
+grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
+Host github.com
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+EOF
+chmod 600 "$HOME/.ssh/config"
+
+warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
+cat "$HOME/.ssh/id_ed25519.pub"
+
+log "Configuring udev rules (DDC/CI, Keychron)"
+sudo groupadd -rf i2c
+sudo usermod -aG i2c "$USER"
+echo "i2c-dev" | write_file /etc/modules-load.d/i2c-dev.conf
+write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
+KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+EOF
+write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
+ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
+ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
+EOF
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsystem-match=usb
+
+log "Configuring system services"
+sudo systemctl enable fstrim.timer paccache.timer
+sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
+write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
+context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
+EOF
+systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
+
+write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
+[Journal]
+SystemMaxUse=200M
+EOF
+
+if [[ "$(swapon --show=NAME --noheadings)" != *zram* ]]; then
+    write_file /etc/systemd/zram-generator.conf <<'EOF'
+[zram0]
+zram-size = min(ram / 2, 4096)
+compression-algorithm = zstd
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl start systemd-zram-setup@zram0.service || warn "zram could not start now; it will work after reboot."
+fi
+
+write_file /etc/dconf/profile/user <<'EOF'
+user-db:user
+system-db:local
+EOF
+write_file /etc/dconf/db/local.d/00-dark <<'EOF'
+[org/gnome/desktop/interface]
+color-scheme='prefer-dark'
+EOF
+sudo dconf update || warn "dconf update failed."
 
 write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
 [mgr]
@@ -397,5 +397,7 @@ EOF
     sudo systemctl enable iwd.service systemd-resolved.service
     sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 fi
+
+[[ -s $HOME/.config/hypr/hyprland.lua ]] || die "hyprland.lua was not created."
 
 log "Done. Reboot to apply everything (i2c group, iwd, services)."
