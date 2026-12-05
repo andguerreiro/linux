@@ -28,7 +28,7 @@ sudo pacman -Syu --needed --noconfirm \
     mesa vulkan-radeon \
     foot fuzzel waybar firefox yazi micro less btop \
     ffmpeg poppler fd ripgrep fzf jq imagemagick \
-    pipewire pipewire-pulse wireplumber iwd \
+    pipewire pipewire-pulse wireplumber networkmanager wpa_supplicant \
     ttf-jetbrains-mono-nerd ttf-liberation noto-fonts noto-fonts-emoji \
     wl-clipboard cliphist hyprshot playerctl \
     imv mpv udisks2 udiskie dosfstools exfatprogs ntfs-3g mtpfs \
@@ -514,20 +514,26 @@ export VISUAL=micro
 # <<< hyprland autostart <<<
 EOF
 
-if systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
-    warn "NetworkManager is enabled; skipping iwd setup."
-else
-    log "Configuring iwd and systemd-resolved"
-    systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null || write_file /etc/iwd/main.conf <<'EOF'
-[General]
-EnableNetworkConfiguration=true
-[Network]
-NameResolvingService=systemd
+log "Configuring NetworkManager and systemd-resolved"
+
+# Disable conflicting network stacks (takes effect after reboot; current connection is not dropped)
+for svc in iwd.service systemd-networkd.service systemd-networkd-wait-online.service wpa_supplicant.service; do
+    if systemctl is-enabled --quiet "$svc" 2>/dev/null; then
+        sudo systemctl disable "$svc" || warn "Could not disable $svc."
+    fi
+done
+
+# Remove old iwd network configuration (iwd no longer manages networking)
+[[ -f /etc/iwd/main.conf ]] && sudo mv -f /etc/iwd/main.conf /etc/iwd/main.conf.bak || true
+
+write_file /etc/NetworkManager/conf.d/10-dns.conf <<'EOF'
+[main]
+dns=systemd-resolved
 EOF
-    sudo systemctl enable iwd.service systemd-resolved.service
-    sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-fi
+
+sudo systemctl enable NetworkManager.service systemd-resolved.service
+sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 [[ -s $HOME/.config/hypr/hyprland.lua ]] || die "hyprland.lua was not created."
 
-log "Done. Reboot to apply everything (i2c group, iwd, services)."
+log "Done. Reboot to apply everything (i2c group, NetworkManager, services)."
