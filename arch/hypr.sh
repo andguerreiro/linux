@@ -335,7 +335,8 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     "clock": {
         "format": "{:%d %b %H:%M}",
         "interval": 60,
-        "tooltip": false
+        "tooltip": false,
+        "on-click": "cal -3 | fuzzel --dmenu --lines 8 --width 66 --prompt=''"
     },
 
 ${brightness_module}
