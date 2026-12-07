@@ -3,24 +3,18 @@ set -euo pipefail
 
 log()  { printf '\n\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warning]\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# write_file DEST [MODE]: content from stdin; sudo outside $HOME; skips if unchanged
 write_file() {
-    local dest=$1 mode=${2:-644} tmp sudo=
-    [[ $dest == "$HOME"/* ]] || sudo=sudo
+    local dest=$1 mode=${2:-644} tmp s=
+    [[ $dest == "$HOME"/* ]] || s=sudo
     tmp=$(mktemp)
     cat > "$tmp"
-    if ! $sudo cmp -s "$tmp" "$dest" 2>/dev/null; then
-        $sudo install -D -m "$mode" "$tmp" "$dest.new"
-        $sudo mv -f "$dest.new" "$dest"
-    fi
+    $s cmp -s "$tmp" "$dest" 2>/dev/null || $s install -D -m "$mode" "$tmp" "$dest"
     rm -f "$tmp"
 }
 
-[[ $EUID -ne 0 ]] || die "Run as a regular user (script uses sudo)."
-command -v sudo >/dev/null || die "sudo not found."
-command -v pacman >/dev/null || die "Arch Linux required (pacman not found)."
-getent hosts archlinux.org >/dev/null || die "No internet/DNS. Connect first."
+[[ $EUID -ne 0 ]] || { echo "Run as a regular user (script uses sudo)." >&2; exit 1; }
 
 log "Updating system and installing packages"
 sudo pacman -Syu --needed --noconfirm \
@@ -36,7 +30,7 @@ sudo pacman -Syu --needed --noconfirm \
     git openssh python rsync nano fastfetch unzip p7zip pacman-contrib \
     zram-generator bash-completion ufw
 
-log "Writing Hyprland config"
+log "Detecting DDC/CI monitor"
 sudo modprobe i2c-dev || true
 ddc_bus=$(sudo ddcutil detect 2>/dev/null | awk -F'/dev/i2c-' '/I2C bus:/ {print $2; exit}' || true)
 
@@ -46,10 +40,65 @@ hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("$HOME/.local/bin/brightness up")
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$HOME/.local/bin/brightness down"), { locked = true, repeating = true })
 EOF_DDC
 )
+    brightness_module='        "custom/brightness": {
+            "exec": "$HOME/.local/bin/brightness watch",
+            "format": "{}",
+            "tooltip": false,
+            "on-scroll-up": "$HOME/.local/bin/brightness up",
+            "on-scroll-down": "$HOME/.local/bin/brightness down"
+        },'
+    modules_right='["mpris", "custom/theme", "custom/brightness", "pulseaudio"]'
+
+    write_file "$HOME/.local/bin/brightness" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+fifo="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-brightness"
+mkdir -p "$(dirname "$fifo")"
+[[ -p $fifo ]] || mkfifo "$fifo"
+
+get() {
+    ddcutil --noverify getvcp 10 2>/dev/null |
+        sed -nE 's/.*current value[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' |
+        head -n1
+}
+
+push() {
+    ( v=$(get || true); timeout 1 bash -c 'printf "%s\n" "$1" > "$2"' _ "$v" "$fifo" ) &
+}
+
+case "${1:-}" in
+    up)
+        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 + 5 >/dev/null 2>&1
+        push
+        ;;
+    down)
+        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 - 5 >/dev/null 2>&1
+        push
+        ;;
+    watch)
+        value=$(get)
+        printf '󰃟 %s%%\n' "${value:-0}"
+        while true; do
+            while read -r value; do
+                printf '󰃟 %s%%\n' "$value"
+            done < "$fifo"
+        done
+        ;;
+    *)
+        echo "usage: brightness {up|down|watch}" >&2
+        exit 1
+        ;;
+esac
+EOF
 else
-    warn "No DDC/CI monitor detected; brightness hotkeys omitted."
+    warn "No DDC/CI monitor detected; brightness hotkeys and module omitted."
     ddc_keybinds='-- DDC/CI unavailable: no brightness bindings.'
+    brightness_module=
+    modules_right='["mpris", "custom/theme", "pulseaudio"]'
 fi
+
+log "Writing Hyprland config"
 
 write_file "$HOME/.config/hypr/hyprland.lua" <<EOF_HYPR
 hl.monitor({ output = "*", mode = "preferred", position = "auto", scale = 1 })
@@ -136,42 +185,38 @@ EOF_HYPR
 
 log "Default applications"
 
-set_mime_defaults() {
-    local desktop=$1 mime
-    shift
-    for mime in "$@"; do
-        xdg-mime default "$desktop" "$mime" || warn "xdg-mime failed for $mime"
-    done
-}
-
 mkdir -p "$HOME/.config" "$HOME/.local/share/applications"
 touch "$HOME/.config/mimeapps.list"
 
-set_mime_defaults imv.desktop \
+mime() { xdg-mime default "$@" || warn "xdg-mime failed for $1"; }
+
+mime imv.desktop \
     image/jpeg image/png image/gif image/webp image/bmp image/svg+xml image/avif
-
-set_mime_defaults mpv.desktop \
+mime mpv.desktop \
     video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg
-
-set_mime_defaults firefox.desktop \
+mime firefox.desktop \
     x-scheme-handler/http x-scheme-handler/https x-scheme-handler/about \
     x-scheme-handler/unknown text/html application/xhtml+xml application/pdf
-
-set_mime_defaults micro.desktop \
+mime micro.desktop \
     text/plain text/markdown text/csv text/css text/x-log text/x-readme \
     text/x-python text/x-python3 text/x-csrc text/x-chdr text/x-c++src \
     text/x-lua text/x-makefile text/x-shellscript application/x-shellscript \
     application/json application/xml application/x-yaml application/toml
 
 log "Configuring git and ssh"
-git config --global user.name "andguerreiro"
-git config --global user.email "andguerreiro@yahoo.com"
-git config --global init.defaultBranch main
-git config --global gpg.format ssh
-git config --global user.signingkey "$HOME/.ssh/id_ed25519.pub"
-git config --global commit.gpgsign true
-git config --global tag.gpgsign true
-git config --global push.autoSetupRemote true
+
+while read -r key value; do
+    git config --global "$key" "$value"
+done <<EOF
+user.name andguerreiro
+user.email andguerreiro@yahoo.com
+init.defaultBranch main
+gpg.format ssh
+user.signingkey $HOME/.ssh/id_ed25519.pub
+commit.gpgsign true
+tag.gpgsign true
+push.autoSetupRemote true
+EOF
 
 install -d -m 700 "$HOME/.ssh"
 [[ -f "$HOME/.ssh/id_ed25519" ]] || ssh-keygen -q -t ed25519 -C "andguerreiro@yahoo.com" -f "$HOME/.ssh/id_ed25519" -N ""
@@ -181,7 +226,6 @@ Host github.com
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 EOF
-
 chmod 600 "$HOME/.ssh/config"
 
 warn "Add ~/.ssh/id_ed25519.pub to GitHub (Settings -> SSH and GPG keys) as both Authentication and Signing key:"
@@ -197,19 +241,18 @@ write_file /etc/udev/rules.d/45-ddcutil-i2c.rules <<'EOF'
 KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
 EOF
 
-write_file /etc/udev/rules.d/99-keychron.rules <<'EOF'
-ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
-ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", MODE="0666", GROUP="wheel"
+write_file /etc/udev/rules.d/70-keychron.rules <<'EOF'
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0660", TAG+="uaccess"
 EOF
+sudo rm -f /etc/udev/rules.d/99-keychron.rules
 
 sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=i2c-dev --subsystem-match=hidraw --subsystem-match=usb
+sudo udevadm trigger --action=add --subsystem-match=i2c-dev --subsystem-match=hidraw
 
 log "Configuring system services"
 
 sudo systemctl enable fstrim.timer paccache.timer
 
-log "Configuring firewall (ufw)"
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw --force enable
@@ -219,7 +262,6 @@ sudo systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber
 write_file "$HOME/.config/pipewire/pipewire.conf.d/custom-rates.conf" <<'EOF'
 context.properties = { default.clock.allowed-rates = [ 44100 48000 96000 192000 ] }
 EOF
-
 systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
 
 write_file /etc/systemd/journald.conf.d/size.conf <<'EOF'
@@ -248,6 +290,8 @@ color-scheme='prefer-dark'
 EOF
 
 sudo dconf update || warn "dconf update failed."
+
+log "Writing application configs"
 
 write_file "$HOME/.config/yazi/keymap.toml" <<'EOF'
 [mgr]
@@ -296,35 +340,6 @@ selection-match=7aa2f7ff
 border=7aa2f7ff
 EOF
 
-log "Configuring Waybar"
-
-theme_module=$(cat <<'EOF'
-        "custom/theme": {
-            "exec": "$HOME/.local/bin/theme-toggle watch",
-            "format": "{}",
-            "tooltip": false,
-            "on-click": "$HOME/.local/bin/theme-toggle toggle"
-        },
-EOF
-)
-
-if [[ -n $ddc_bus ]]; then
-    brightness_module=$(cat <<'EOF'
-        "custom/brightness": {
-            "exec": "$HOME/.local/bin/brightness watch",
-            "format": "{}",
-            "tooltip": false,
-            "on-scroll-up": "$HOME/.local/bin/brightness up",
-            "on-scroll-down": "$HOME/.local/bin/brightness down"
-        },
-EOF
-)
-    modules_right='["mpris", "custom/theme", "custom/brightness", "pulseaudio"]'
-else
-    brightness_module=''
-    modules_right='["mpris", "custom/theme", "pulseaudio"]'
-fi
-
 write_file "$HOME/.config/waybar/config.jsonc" <<EOF
 {
     "layer": "top",
@@ -347,7 +362,12 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
         "on-click": "foot -W 66x9 sh -c 'cal -3; read -rsn1'"
     },
 
-${theme_module}
+    "custom/theme": {
+        "exec": "$HOME/.local/bin/theme-toggle watch",
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "$HOME/.local/bin/theme-toggle toggle"
+    },
 ${brightness_module}
     "mpris": {
         "format": "▶\ufe0e {title}, {artist}",
@@ -454,53 +474,6 @@ case "${1:-}" in
 esac
 EOF
 
-if [[ -n $ddc_bus ]]; then
-    write_file "$HOME/.local/bin/brightness" 755 <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-fifo="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-brightness"
-mkdir -p "$(dirname "$fifo")"
-[[ -p $fifo ]] || mkfifo "$fifo"
-
-push() {
-    timeout 1 bash -c 'printf "%s\n" "$1" > "$2"' _ "$(get)" "$fifo" &
-}
-
-get() {
-    ddcutil --noverify getvcp 10 2>/dev/null |
-        sed -nE 's/.*current value[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' |
-        head -n1
-}
-
-case "${1:-}" in
-    up)
-        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 + 5 >/dev/null 2>&1
-        push
-        ;;
-    down)
-        ddcutil --noverify --sleep-multiplier 0.1 setvcp 10 - 5 >/dev/null 2>&1
-        push
-        ;;
-    watch)
-        value=$(get)
-        printf '󰃟 %s%%\n' "${value:-0}"
-        while true; do
-            while read -r value; do
-                printf '󰃟 %s%%\n' "$value"
-            done < "$fifo"
-        done
-        ;;
-    *)
-        echo "usage: brightness {up|down|watch}" >&2
-        exit 1
-        ;;
-esac
-EOF
-fi
-
-xdg-user-dirs-update
-
 write_file "$HOME/.local/bin/android-mount" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -536,6 +509,8 @@ set -euo pipefail
 cliphist list | fuzzel --dmenu --with-nth 2 | cliphist decode | wl-copy
 EOF
 
+xdg-user-dirs-update
+
 log "Configuring Hyprland autostart"
 
 profile_file="$HOME/.bash_profile"
@@ -553,15 +528,9 @@ EOF
 
 log "Configuring NetworkManager and systemd-resolved"
 
-# Disable conflicting network stacks (takes effect after reboot; current connection is not dropped)
-for svc in iwd.service systemd-networkd.service systemd-networkd-wait-online.service wpa_supplicant.service; do
-    if systemctl is-enabled --quiet "$svc" 2>/dev/null; then
-        sudo systemctl disable "$svc" || warn "Could not disable $svc."
-    fi
-done
-
-# Remove old iwd network configuration (iwd no longer manages networking)
-[[ -f /etc/iwd/main.conf ]] && sudo mv -f /etc/iwd/main.conf /etc/iwd/main.bak || true
+# Disable conflicting network stacks (takes effect after reboot)
+sudo systemctl disable iwd.service systemd-networkd.service systemd-networkd-wait-online.service wpa_supplicant.service 2>/dev/null || true
+sudo mv -f /etc/iwd/main.conf /etc/iwd/main.bak 2>/dev/null || true
 
 write_file /etc/NetworkManager/conf.d/10-dns.conf <<'EOF'
 [main]
@@ -570,7 +539,5 @@ EOF
 
 sudo systemctl enable NetworkManager.service systemd-resolved.service
 sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-
-[[ -s $HOME/.config/hypr/hyprland.lua ]] || die "hyprland.lua was not created."
 
 log "Done. Reboot to apply everything (i2c group, NetworkManager, services)."
