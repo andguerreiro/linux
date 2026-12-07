@@ -298,6 +298,16 @@ EOF
 
 log "Configuring Waybar"
 
+theme_module=$(cat <<'EOF'
+        "custom/theme": {
+            "exec": "$HOME/.local/bin/theme-toggle watch",
+            "format": "{}",
+            "tooltip": false,
+            "on-click": "$HOME/.local/bin/theme-toggle toggle"
+        },
+EOF
+)
+
 if [[ -n $ddc_bus ]]; then
     brightness_module=$(cat <<'EOF'
         "custom/brightness": {
@@ -309,8 +319,10 @@ if [[ -n $ddc_bus ]]; then
         },
 EOF
 )
+    modules_right='["mpris", "custom/theme", "custom/brightness", "pulseaudio"]'
 else
     brightness_module=''
+    modules_right='["mpris", "custom/theme", "pulseaudio"]'
 fi
 
 write_file "$HOME/.config/waybar/config.jsonc" <<EOF
@@ -321,11 +333,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
     "spacing": 0,
     "modules-left": ["hyprland/workspaces"],
     "modules-center": ["clock"],
-    "modules-right": [
-        "mpris",
-        "custom/brightness",
-        "pulseaudio"
-    ],
+    "modules-right": ${modules_right},
 
     "hyprland/workspaces": {
         "format": "{id}",
@@ -339,6 +347,7 @@ write_file "$HOME/.config/waybar/config.jsonc" <<EOF
         "on-click": "foot -W 66x9 sh -c 'cal -3; read -rsn1'"
     },
 
+${theme_module}
 ${brightness_module}
     "mpris": {
         "format": "▶\ufe0e {title}, {artist}",
@@ -366,7 +375,8 @@ window#waybar { background: #111111; color: #d0d0d0; }
 #workspaces button { padding: 0 8px; color: #777777; background: transparent; }
 #workspaces button.active { color: #ffffff; background: #333333; }
 #workspaces button:hover { background: #222222; box-shadow: none; text-shadow: none; }
-#clock, #custom-brightness, #pulseaudio { padding: 0 10px; }
+#clock, #custom-theme, #custom-brightness, #pulseaudio { padding: 0 10px; }
+#custom-theme:hover { background: #222222; }
 #mpris { padding: 0 14px 0 0; }
 EOF
 
@@ -380,44 +390,69 @@ gtk-theme-name=Adwaita-dark
 gtk-application-prefer-dark-theme=true
 EOF
 
-log "Configuring Firefox dark theme"
+log "Creating helper scripts"
 
-ff_profiles() {
-    find "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox" \
-        -maxdepth 1 -type d -name '*.default*' 2>/dev/null || true
+write_file "$HOME/.local/bin/theme-toggle" 755 <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+fifo="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-theme"
+mkdir -p "$(dirname "$fifo")"
+[[ -p $fifo ]] || mkfifo "$fifo"
+
+mode() {
+    gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || echo "'prefer-dark'"
 }
 
-if [[ -z "$(ff_profiles)" ]] && ! pgrep -x firefox >/dev/null; then
-    MOZ_HEADLESS=1 firefox --no-remote about:blank >/dev/null 2>&1 &
-    for _ in {1..30}; do
-        sleep 1
-        [[ -n "$(ff_profiles)" ]] && break
-    done
-    sleep 3
-    pkill -u "$USER" -x firefox || true
-    wait 2>/dev/null || true
-fi
+icon() {
+    if [[ "$(mode)" == *prefer-light* ]]; then
+        printf '%s\n' "$(printf '\ue30d')"
+    else
+        printf '%s\n' "$(printf '\uf186')"
+    fi
+}
 
-prefs=(
-    'user_pref("layout.css.prefers-color-scheme.content-override", 0);'
-    'user_pref("browser.theme.content-theme", 0);'
-    'user_pref("browser.theme.toolbar-theme", 0);'
-)
+toggle() {
+    if [[ "$(mode)" == *prefer-light* ]]; then
+        next="prefer-dark"
+        gtk_theme="Adwaita-dark"
+        gtk_dark="true"
+    else
+        next="prefer-light"
+        gtk_theme="Adwaita"
+        gtk_dark="false"
+    fi
 
-mapfile -t profiles < <(ff_profiles)
-(( ${#profiles[@]} )) || warn "No Firefox profile found. Open Firefox once, close it and run this script again."
+    gsettings set org.gnome.desktop.interface color-scheme "$next"
 
-for profile in "${profiles[@]}"; do
-    for pref in "${prefs[@]}"; do
-        grep -qxF "$pref" "$profile/user.js" 2>/dev/null || echo "$pref" >> "$profile/user.js"
-    done
-done
+    mkdir -p "$HOME/.config/gtk-3.0"
+    cat > "$HOME/.config/gtk-3.0/settings.ini" <<GTK
+[Settings]
+gtk-theme-name=$gtk_theme
+gtk-application-prefer-dark-theme=$gtk_dark
+GTK
 
-if (( ${#profiles[@]} )) && pgrep -x firefox >/dev/null; then
-    warn "Firefox is running: restart it to apply the dark theme."
-fi
+    timeout 2 bash -c 'printf "\n" > "$1"' _ "$fifo" &
+}
 
-log "Creating helper scripts"
+case "${1:-}" in
+    watch)
+        icon
+        while true; do
+            while read -r _; do
+                icon
+            done < "$fifo"
+        done
+        ;;
+    toggle)
+        toggle
+        ;;
+    *)
+        echo "usage: theme-toggle {watch|toggle}" >&2
+        exit 1
+        ;;
+esac
+EOF
 
 if [[ -n $ddc_bus ]]; then
     write_file "$HOME/.local/bin/brightness" 755 <<'EOF'
@@ -479,6 +514,7 @@ write_file "$HOME/.local/bin/android-umount" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 mnt="$HOME/mnt/android"
+mkdir -p "$mnt"
 mountpoint -q "$mnt" || { echo "Not mounted"; exit 0; }
 fusermount3 -u "$mnt" && echo "Unmounted $mnt" || { echo "Failed to unmount (is it in use?)." >&2; exit 1; }
 EOF
@@ -525,7 +561,7 @@ for svc in iwd.service systemd-networkd.service systemd-networkd-wait-online.ser
 done
 
 # Remove old iwd network configuration (iwd no longer manages networking)
-[[ -f /etc/iwd/main.conf ]] && sudo mv -f /etc/iwd/main.conf /etc/iwd/main.conf.bak || true
+[[ -f /etc/iwd/main.conf ]] && sudo mv -f /etc/iwd/main.conf /etc/iwd/main.bak || true
 
 write_file /etc/NetworkManager/conf.d/10-dns.conf <<'EOF'
 [main]
