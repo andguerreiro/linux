@@ -486,7 +486,7 @@ EOF
 write_file "$HOME/.local/bin/power-menu" 755 <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='Select: ')
+choice=$(printf 'Poweroff\nReboot\nLogout' | fuzzel --dmenu --prompt='> ')
 case "$choice" in
     Poweroff) systemctl poweroff ;;
     Reboot)   systemctl reboot ;;
