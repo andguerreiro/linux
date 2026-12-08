@@ -6,8 +6,9 @@ GIT_USER="andguerreiro"
 GIT_EMAIL="andguerreiro@yahoo.com"
 KEY_PATH="$HOME/.ssh/id_ed25519"
 
-echo "=== 1. Installing Git, OpenSSH Clients & Chromium ==="
-sudo dnf install -y git openssh-clients chromium
+echo "=== 1. Checking Git & OpenSSH (already in Silverblue base) ==="
+command -v git >/dev/null || { echo "git não encontrado; rode: rpm-ostree install git"; exit 1; }
+command -v ssh-keygen >/dev/null || { echo "ssh-keygen não encontrado; rode: rpm-ostree install openssh-clients"; exit 1; }
 
 echo -e "\n=== 2. Configuring Git & SSH ==="
 while read -r key value; do
@@ -38,14 +39,9 @@ sudo tee /etc/udev/rules.d/99-keychron-webhid.rules > /dev/null <<'EOF'
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0660", TAG+="uaccess"
 EOF
 
-echo -e "\n=== 4. Setting up Flatpak Firefox & System Tweaks ==="
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
-
-sudo rpm-ostree override remove firefox firefox-langpacks || true
-rm -rf ~/.mozilla ~/.config/mozilla ~/.cache/mozilla
-
-flatpak install -y flathub org.mozilla.firefox || \
-sudo flatpak install -y flathub org.mozilla.firefox
+echo -e "\n=== 4. Flatpak Chromium & System Tweaks ==="
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install -y flathub org.chromium.Chromium
 
 sudo systemctl disable --now bluetooth.service || true
 sudo systemctl mask bluetooth.service || true
@@ -78,5 +74,4 @@ echo "=============================================================="
 cat "$KEY_PATH.pub"
 echo "=============================================================="
 echo "After adding the key, test with: ssh -T git@github.com"
-echo "⚠️  Note: Because rpm-ostree was modified, a reboot is recommended"
-echo "    for all system layer changes and udev rules to fully apply."
+echo "Se o teclado Keychron não for detectado, reconecte-o ou reinicie para aplicar as regras udev."
