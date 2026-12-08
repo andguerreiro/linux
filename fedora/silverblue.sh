@@ -10,31 +10,28 @@ echo "=== 1. Installing Git, OpenSSH Clients & Chromium ==="
 sudo dnf install -y git openssh-clients chromium
 
 echo -e "\n=== 2. Configuring Git & SSH ==="
-git config --global user.name "$GIT_USER"
-git config --global user.email "$GIT_EMAIL"
-git config --global init.defaultBranch main
+while read -r key value; do
+    git config --global "$key" "$value"
+done <<EOF
+user.name $GIT_USER
+user.email $GIT_EMAIL
+init.defaultBranch main
+gpg.format ssh
+user.signingkey $KEY_PATH.pub
+commit.gpgsign true
+tag.gpgsign true
+push.autoSetupRemote true
+EOF
 
-mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+install -d -m 700 "$HOME/.ssh"
+[[ -f "$KEY_PATH" ]] || ssh-keygen -q -t ed25519 -C "$GIT_EMAIL" -f "$KEY_PATH" -N ""
 
-if [ ! -f "$KEY_PATH" ]; then
-    ssh-keygen -t ed25519 -C "$GIT_EMAIL" -f "$KEY_PATH" -N ""
-fi
-
-eval "$(ssh-agent -s)" > /dev/null
-ssh-add "$KEY_PATH"
-
-SSH_CONFIG="$HOME/.ssh/config"
-if ! grep -q "Host github.com" "$SSH_CONFIG" 2>/dev/null; then
-    cat >> "$SSH_CONFIG" <<EOF
-
+grep -qs "Host github.com" "$HOME/.ssh/config" || cat >> "$HOME/.ssh/config" <<'EOF'
 Host github.com
-    HostName github.com
-    User git
-    IdentityFile $KEY_PATH
+    IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 EOF
-fi
-chmod 600 "$SSH_CONFIG"
+chmod 600 "$HOME/.ssh/config"
 
 echo -e "\n=== 3. Setting up Keychron UDEV Rules ==="
 sudo tee /etc/udev/rules.d/99-keychron-webhid.rules > /dev/null <<'EOF'
@@ -75,9 +72,11 @@ systemctl --user restart pipewire pipewire-pulse wireplumber || true
 
 echo -e "\n=============================================================="
 echo " SETUP COMPLETE!"
-echo " Your public SSH key (copy everything below to GitHub):"
+echo " Add the public key below to GitHub (Settings -> SSH and GPG keys)"
+echo " as BOTH an Authentication key and a Signing key:"
 echo "=============================================================="
 cat "$KEY_PATH.pub"
 echo "=============================================================="
+echo "After adding the key, test with: ssh -T git@github.com"
 echo "⚠️  Note: Because rpm-ostree was modified, a reboot is recommended"
 echo "    for all system layer changes and udev rules to fully apply."
