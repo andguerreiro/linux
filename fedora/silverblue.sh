@@ -34,15 +34,7 @@ Host github.com
 EOF
 chmod 600 "$HOME/.ssh/config"
 
-echo -e "\n=== 3. Setting up Keychron UDEV Rules ==="
-sudo tee /etc/udev/rules.d/99-keychron-webhid.rules > /dev/null <<'EOF'
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0660", TAG+="uaccess"
-EOF
-
-echo -e "\n=== 4. Flatpak Chromium & System Tweaks ==="
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub org.chromium.Chromium
-
+echo -e "\n=== 3. System Tweaks ==="
 sudo systemctl disable --now bluetooth.service || true
 sudo systemctl mask bluetooth.service || true
 sudo systemctl disable --now sshd.service || true
@@ -50,11 +42,11 @@ sudo systemctl mask sshd.service || true
 sudo systemctl mask systemd-coredump.socket || true
 sudo systemctl mask systemd-coredump@.service || true
 
-echo -e "\n=== 5. Applying GNOME Settings ==="
+echo -e "\n=== 4. Applying GNOME Settings ==="
 gsettings set org.gnome.settings-daemon.plugins.media-keys volume-step 1
 gsettings set org.gnome.SessionManager logout-prompt false
 
-echo -e "\n=== 6. Configuring PipeWire Sample Rates ==="
+echo -e "\n=== 5. Configuring PipeWire Sample Rates ==="
 mkdir -p ~/.config/pipewire/pipewire.conf.d/
 cat > ~/.config/pipewire/pipewire.conf.d/custom-rates.conf <<'EOF'
 context.properties = {
@@ -62,8 +54,6 @@ context.properties = {
 }
 EOF
 
-sudo udevadm control --reload-rules
-sudo udevadm trigger
 systemctl --user restart pipewire pipewire-pulse wireplumber || true
 
 echo -e "\n=============================================================="
@@ -74,4 +64,3 @@ echo "=============================================================="
 cat "$KEY_PATH.pub"
 echo "=============================================================="
 echo "After adding the key, test with: ssh -T git@github.com"
-echo "Se o teclado Keychron não for detectado, reconecte-o ou reinicie para aplicar as regras udev."
